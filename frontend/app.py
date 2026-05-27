@@ -53,6 +53,17 @@ def api_get(path, params=None):
         return None
 
 
+@st.cache_data(ttl=120)
+def fetch_filter_options():
+    data = api_get("/api/filters")
+    if data:
+        return data
+    return {"bond_types": [], "issuer_types": [], "currencies": [], "ratings": []}
+
+
+filter_options = fetch_filter_options()
+
+
 def api_post(path, params=None):
     try:
         r = requests.post(f"{API_URL}{path}", params=params, timeout=300)
@@ -74,12 +85,12 @@ with tab_search:
     col1, col2, col3, col4 = st.columns(4)
     with col1:
         q = st.text_input("Поиск (SECID/название/ISIN)", key="search_q")
-        issuer_type = st.selectbox("Тип эмитента", ["", "OFZ", "Corporate", "Municipal"], key="issuer_type")
-        currency = st.selectbox("Валюта", ["", "SUR", "USD", "EUR", "CNY"], key="currency")
+        issuer_type = st.selectbox("Тип эмитента", [""] + filter_options["issuer_types"], key="issuer_type")
+        currency = st.selectbox("Валюта", [""] + filter_options["currencies"], key="currency")
     with col2:
-        bond_type = st.text_input("Вид облигации", key="bond_type")
+        bond_type = st.selectbox("Вид облигации", [""] + filter_options["bond_types"], key="bond_type")
         listing = st.selectbox("Листинг", [0, 1, 2, 3], format_func=lambda x: "Все" if x == 0 else str(x), key="listing")
-        rating = st.text_input("Рейтинг", key="rating")
+        rating = st.selectbox("Рейтинг", [""] + filter_options["ratings"], key="rating")
     with col3:
         coupon_min = st.number_input("Купон % мин", value=None, min_value=0.0, max_value=50.0, step=0.5, key="coupon_min")
         coupon_max = st.number_input("Купон % макс", value=None, min_value=0.0, max_value=50.0, step=0.5, key="coupon_max")

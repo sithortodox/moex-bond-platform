@@ -122,6 +122,26 @@ def search_bonds(
     return {"total": total, "offset": offset, "limit": limit, "results": results}
 
 
+@router.get("/filters")
+def get_filter_options(db: Session = Depends(get_db)):
+    from sqlalchemy import func
+    bond_types = [r[0] for r in db.query(BondDescription.bond_type)
+                  .filter(BondDescription.bond_type.isnot(None), BondDescription.bond_type != "")
+                  .distinct().order_by(BondDescription.bond_type).all()]
+    issuer_types = [r[0] for r in db.query(BondDescription.issuer_type)
+                   .filter(BondDescription.issuer_type.isnot(None), BondDescription.issuer_type != "")
+                   .distinct().order_by(BondDescription.issuer_type).all()]
+    currencies = [r[0] for r in db.query(BondDescription.currencyid)
+                  .filter(BondDescription.currencyid.isnot(None), BondDescription.currencyid != "")
+                  .distinct().order_by(BondDescription.currencyid).all()]
+    return {
+        "bond_types": bond_types,
+        "issuer_types": issuer_types,
+        "currencies": currencies,
+        "ratings": ["AAA", "AA", "A", "BBB", "BB", "B", "C", "D"],
+    }
+
+
 @router.get("/history/{secid}")
 def get_bond_history(
     secid: str,
