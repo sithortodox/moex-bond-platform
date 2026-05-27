@@ -50,6 +50,7 @@ def collect_current_snapshot():
                 bond_type=b.get("BONDTYPE", ""),
                 bond_subtype=b.get("SECTYPE", ""),
                 is_qualified_investors=_parse_bool(b.get("ISQUALIFIEDINVESTORS")),
+                issuer_type=_classify_issuer(secid),
                 updated_at=date.today(),
             )
             if secid in existing:
@@ -258,8 +259,10 @@ def compute_aggregates():
 def _classify_issuer(secid: str) -> str:
     if secid.startswith("SU"):
         return "OFZ"
-    elif secid.startswith("RU"):
-        return "Municipal"
+    elif secid.startswith("XS"):
+        return "Eurobond"
+    elif secid.startswith("BY"):
+        return "Belarus"
     else:
         return "Corporate"
 
