@@ -22,7 +22,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds}
+      DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
     volumes:
       - .:/app
     depends_on:
@@ -35,7 +35,7 @@ services:
     ports:
       - "8501:8501"
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds}
+      DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
       API_URL: http://api:8000
     volumes:
       - .:/app
@@ -46,7 +46,7 @@ services:
     build: .
     command: python -m backend.services.collector_runner
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds}
+      DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
     volumes:
       - .:/app
     depends_on:
