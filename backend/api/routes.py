@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text
-from datetime import date
+from datetime import date, datetime
 from io import BytesIO
+import threading
 import csv
 import openpyxl
 
@@ -11,6 +12,15 @@ from backend.database import get_db
 from backend.models.tables import BondDescription, BondHistory, BondAggregate
 
 router = APIRouter(prefix="/api", tags=["bonds"])
+
+_collector_status = {
+    "running": False,
+    "task": None,
+    "started_at": None,
+    "progress": "",
+    "last_error": None,
+}
+_collector_lock = threading.Lock()
 
 
 @router.get("/bonds")
@@ -268,31 +278,133 @@ def export_bonds(
 
 
 @router.post("/collector/snapshot")
-def trigger_snapshot():
-    from backend.services.collector import collect_current_snapshot
-    collect_current_snapshot()
-    return {"status": "ok", "message": "Snapshot collected"}
+def trigger_snapshot(background_tasks: BackgroundTasks):
+    with _collector_lock:
+        if _collector_status["running"]:
+            return {"status": "busy", "message": "Another task is running", "task": _collector_status["task"]}
+        _collector_status["running"] = True
+        _collector_status["task"] = "snapshot"
+        _collector_status["started_at"] = datetime.now().isoformat()
+        _collector_status["progress"] = "starting"
+        _collector_status["last_error"] = None
+
+    def _run():
+        try:
+            from backend.services.collector import collect_current_snapshot
+            _collector_status["progress"] = "collecting snapshot"
+            collect_current_snapshot()
+            _collector_status["progress"] = "done"
+        except Exception as e:
+            _collector_status["last_error"] = str(e)
+            _collector_status["progress"] = "error"
+        finally:
+            _collector_status["running"] = False
+
+    background_tasks.add_task(_run)
+    return {"status": "started", "message": "Snapshot collection started in background"}
 
 
 @router.post("/collector/history")
-def trigger_history(board: str | None = None, from_date: str | None = None):
-    from backend.services.collector import collect_history_all_boards, collect_history_for_board
-    if board:
-        collect_history_for_board(board, from_date=from_date)
-    else:
-        collect_history_all_boards(from_date=from_date)
-    return {"status": "ok", "message": f"History collected for {board or 'all boards'}"}
+def trigger_history(board: str | None = None, from_date: str | None = None, background_tasks: BackgroundTasks = None):
+    with _collector_lock:
+        if _collector_status["running"]:
+            return {"status": "busy", "message": "Another task is running", "task": _collector_status["task"]}
+        _collector_status["running"] = True
+        _collector_status["task"] = f"history:{board or 'all'}"
+        _collector_status["started_at"] = datetime.now().isoformat()
+        _collector_status["progress"] = "starting"
+        _collector_status["last_error"] = None
+
+    def _run():
+        try:
+            from backend.services.collector import collect_history_all_boards, collect_history_for_board
+            if board:
+                _collector_status["progress"] = f"collecting history for board {board}"
+                collect_history_for_board(board, from_date=from_date)
+            else:
+                _collector_status["progress"] = "collecting history for all boards"
+                collect_history_all_boards(from_date=from_date)
+            _collector_status["progress"] = "done"
+        except Exception as e:
+            _collector_status["last_error"] = str(e)
+            _collector_status["progress"] = "error"
+        finally:
+            _collector_status["running"] = False
+
+    background_tasks.add_task(_run)
+    return {"status": "started", "message": f"History collection started for {board or 'all boards'}"}
 
 
 @router.post("/collector/aggregates")
-def trigger_aggregates():
-    from backend.services.collector import compute_aggregates
-    compute_aggregates()
-    return {"status": "ok", "message": "Aggregates computed"}
+def trigger_aggregates(background_tasks: BackgroundTasks):
+    with _collector_lock:
+        if _collector_status["running"]:
+            return {"status": "busy", "message": "Another task is running", "task": _collector_status["task"]}
+        _collector_status["running"] = True
+        _collector_status["task"] = "aggregates"
+        _collector_status["started_at"] = datetime.now().isoformat()
+        _collector_status["progress"] = "starting"
+        _collector_status["last_error"] = None
+
+    def _run():
+        try:
+            from backend.services.collector import compute_aggregates
+            _collector_status["progress"] = "computing aggregates"
+            compute_aggregates()
+            _collector_status["progress"] = "done"
+        except Exception as e:
+            _collector_status["last_error"] = str(e)
+            _collector_status["progress"] = "error"
+        finally:
+            _collector_status["running"] = False
+
+    background_tasks.add_task(_run)
+    return {"status": "started", "message": "Aggregates computation started in background"}
 
 
 @router.post("/collector/enrich")
-def trigger_enrich(limit: int = 50):
-    from backend.services.collector import enrich_descriptions
-    enrich_descriptions(limit=limit)
-    return {"status": "ok", "message": f"Enriched {limit} bonds"}
+def trigger_enrich(limit: int = 50, background_tasks: BackgroundTasks = None):
+    with _collector_lock:
+        if _collector_status["running"]:
+            return {"status": "busy", "message": "Another task is running", "task": _collector_status["task"]}
+        _collector_status["running"] = True
+        _collector_status["task"] = "enrich"
+        _collector_status["started_at"] = datetime.now().isoformat()
+        _collector_status["progress"] = "starting"
+        _collector_status["last_error"] = None
+
+    def _run():
+        try:
+            from backend.services.collector import enrich_descriptions
+            _collector_status["progress"] = f"enriching up to {limit} bonds"
+            enrich_descriptions(limit=limit)
+            _collector_status["progress"] = "done"
+        except Exception as e:
+            _collector_status["last_error"] = str(e)
+            _collector_status["progress"] = "error"
+        finally:
+            _collector_status["running"] = False
+
+    background_tasks.add_task(_run)
+    return {"status": "started", "message": f"Enrichment started for {limit} bonds"}
+
+
+@router.get("/collector/status")
+def get_collector_status():
+    from sqlalchemy import func
+    db = next(get_db())
+    hist_count = db.query(func.count(BondHistory.id)).scalar()
+    hist_dates = db.query(func.min(BondHistory.trade_date), func.max(BondHistory.trade_date)).first()
+    desc_count = db.query(func.count(BondDescription.id)).scalar()
+    agg_count = db.query(func.count(BondAggregate.id)).scalar()
+    db.close()
+    return {
+        **_collector_status,
+        "db_stats": {
+            "bonds": desc_count,
+            "history_rows": hist_count,
+            "history_from": hist_dates[0].isoformat() if hist_dates and hist_dates[0] else None,
+            "history_till": hist_dates[1].isoformat() if hist_dates and hist_dates[1] else None,
+            "aggregates_rows": agg_count,
+        },
+    }

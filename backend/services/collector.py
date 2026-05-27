@@ -13,6 +13,11 @@ from backend.services.moex_client import (
 )
 from backend.models.tables import BondDescription, BondHistory, BondAggregate
 
+
+def _update_progress(msg: str):
+    from backend.api.routes import _collector_status
+    _collector_status["progress"] = msg
+
 log = logging.getLogger("collector")
 
 HISTORY_START = "2013-03-25"
@@ -134,6 +139,7 @@ def collect_history_for_board(board: str, from_date: str | None = None, till_dat
 
     while current <= end_date:
         ds = current.isoformat()
+        _update_progress(f"board {board}: day {day_count}, date {ds}")
         try:
             rows = get_board_history_all(board, ds)
         except Exception as e:
@@ -155,6 +161,7 @@ def collect_history_for_board(board: str, from_date: str | None = None, till_dat
 def collect_history_all_boards(from_date: str | None = None):
     for board in BOARDS:
         try:
+            _update_progress(f"starting board {board}")
             collect_history_for_board(board, from_date=from_date)
         except Exception as e:
             log.error("Board %s failed: %s", board, e)

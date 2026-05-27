@@ -19,14 +19,25 @@ BOARD_GROUPS = [58, 193, 105, 77, 207, 167, 245]
 ISS_BASE = "https://iss.moex.com/iss"
 
 RATE_LIMIT_DELAY = 0.3
+MAX_RETRIES = 3
+RETRY_BACKOFF = 5
 
 
 def _iss_get(url: str, params: Optional[dict] = None) -> dict:
-    resp = requests.get(url, params=params, timeout=30)
-    resp.raise_for_status()
-    data = resp.json()
-    time.sleep(RATE_LIMIT_DELAY)
-    return data
+    for attempt in range(MAX_RETRIES):
+        try:
+            resp = requests.get(url, params=params, timeout=30)
+            resp.raise_for_status()
+            data = resp.json()
+            time.sleep(RATE_LIMIT_DELAY)
+            return data
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.SSLError) as e:
+            if attempt < MAX_RETRIES - 1:
+                wait = RETRY_BACKOFF * (attempt + 1)
+                log.warning("ISS request failed (attempt %d/%d): %s, retrying in %ds", attempt + 1, MAX_RETRIES, e, wait)
+                time.sleep(wait)
+            else:
+                raise
 
 
 def _parse_columns(section: dict) -> list[dict]:

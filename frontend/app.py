@@ -257,37 +257,72 @@ with tab_export:
 
 with tab_manage:
     st.subheader("⚙️ Управление данными")
+
+    status_data = api_get("/api/collector/status")
+    if status_data:
+        running = status_data.get("running", False)
+        task = status_data.get("task", "")
+        progress = status_data.get("progress", "")
+        started = status_data.get("started_at", "")
+        last_err = status_data.get("last_error")
+        db_stats = status_data.get("db_stats", {})
+
+        if running:
+            st.warning(f"⏳ Задача **{task}** выполняется: {progress}")
+        else:
+            st.success("✅ Нет активных задач")
+
+        if last_err:
+            st.error(f"Последняя ошибка: {last_err}")
+
+        st.markdown(f"**Статистика БД:**")
+        st.markdown(f"- Облигаций: **{db_stats.get('bonds', 0)}**")
+        st.markdown(f"- Строк истории: **{db_stats.get('history_rows', 0):,}**")
+        st.markdown(f"- Период истории: **{db_stats.get('history_from', '?')}** — **{db_stats.get('history_till', '?')}**")
+        st.markdown(f"- Строк агрегатов: **{db_stats.get('aggregates_rows', 0):,}**")
+
     st.markdown("---")
 
     col_m1, col_m2 = st.columns(2)
     with col_m1:
         if st.button("📥 Загрузить текущий снепшот", key="btn_snapshot"):
-            with st.spinner("Сбор данных с MOEX..."):
-                result = api_post("/api/collector/snapshot")
-                if result:
-                    st.success(result.get("message", "OK"))
+            result = api_post("/api/collector/snapshot")
+            if result:
+                if result.get("status") == "busy":
+                    st.warning(result.get("message"))
+                else:
+                    st.success(result.get("message", "Запущено в фоне"))
 
         if st.button("📊 Вычислить агрегаты", key="btn_compute_agg"):
-            with st.spinner("Вычисление..."):
-                result = api_post("/api/collector/aggregates")
-                if result:
-                    st.success(result.get("message", "OK"))
+            result = api_post("/api/collector/aggregates")
+            if result:
+                if result.get("status") == "busy":
+                    st.warning(result.get("message"))
+                else:
+                    st.success(result.get("message", "Запущено в фоне"))
 
     with col_m2:
         st.markdown("**Загрузка исторических данных**")
         hist_board = st.selectbox("Борд", ["ALL", "TQOB", "TQCB", "TQRD", "TQOD"], key="hist_board_manage")
         hist_from_manage = st.text_input("С даты (YYYY-MM-DD)", value="2013-03-25", key="hist_from_manage")
         if st.button("📜 Загрузить историю", key="btn_load_hist"):
-            with st.spinner("Это может занять очень много времени..."):
-                if hist_board == "ALL":
-                    result = api_post("/api/collector/history", params={"from_date": hist_from_manage})
+            params = {"from_date": hist_from_manage}
+            if hist_board != "ALL":
+                params["board"] = hist_board
+            result = api_post("/api/collector/history", params=params)
+            if result:
+                if result.get("status") == "busy":
+                    st.warning(result.get("message"))
                 else:
-                    result = api_post("/api/collector/history", params={"board": hist_board, "from_date": hist_from_manage})
-                if result:
-                    st.success(result.get("message", "OK"))
+                    st.success(result.get("message", "Запущено в фоне — проверяйте статус"))
 
         if st.button("🔧 Обогатить описания", key="btn_enrich"):
-            with st.spinner("Обогащение..."):
-                result = api_post("/api/collector/enrich", params={"limit": 50})
-                if result:
-                    st.success(result.get("message", "OK"))
+            result = api_post("/api/collector/enrich", params={"limit": 50})
+            if result:
+                if result.get("status") == "busy":
+                    st.warning(result.get("message"))
+                else:
+                    st.success(result.get("message", "Запущено в фоне"))
+
+    if st.button("🔄 Обновить статус"):
+        st.rerun()
