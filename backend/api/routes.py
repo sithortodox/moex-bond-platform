@@ -3,7 +3,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from datetime import date, datetime
-from io import BytesIO
+from io import BytesIO, StringIO
 import threading
 import csv
 import openpyxl
@@ -266,13 +266,14 @@ def export_bonds(
             headers={"Content-Disposition": "attachment; filename=bonds_export.xlsx"},
         )
     else:
-        buf = BytesIO()
-        writer = csv.DictWriter(buf, fieldnames=list(rows_out[0].keys()) if rows_out else ["secid"])
+        buf = StringIO()
+        fieldnames = list(rows_out[0].keys()) if rows_out else ["secid"]
+        writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows_out)
-        buf.seek(0)
+        csv_bytes = buf.getvalue().encode("utf-8")
         return StreamingResponse(
-            buf, media_type="text/csv",
+            iter([csv_bytes]), media_type="text/csv",
             headers={"Content-Disposition": "attachment; filename=bonds_export.csv"},
         )
 
