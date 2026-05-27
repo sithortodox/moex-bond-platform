@@ -70,7 +70,19 @@ docker compose up -d
 - **Streamlit**: http://localhost:8501
 - **PostgreSQL**: localhost:5432
 
-### Вариант 2: Локальный запуск
+### Вариант 2: Amvera (облако)
+
+1. Создать проект в [Amvera](https://amvera.ru), подключить GitHub-репозиторий
+2. Создать managed PostgreSQL в Amvera (отдельный сервис)
+3. В настройках приложения Amvera задать переменные:
+   - `DATABASE_URL` = `postgresql://<user>:<pass>@amvera-<user>-cnpg-<project>-rw:5432/<dbname>` (секрет)
+   - `API_URL` = `http://127.0.0.1:8000`
+4. Привязать бесплатное доменное имя Amvera (или своё)
+5. При push в GitHub Amvera автоматически соберёт и задеплоит
+
+Архитектура на Amvera: один контейнер (FastAPI:8000 + Streamlit:8501 + nginx:80), PostgreSQL — отдельный managed-сервис.
+
+### Вариант 3: Локальный запуск
 
 **Требования:** Python 3.12+, PostgreSQL 16+
 

@@ -1,0 +1,11 @@
+meta:
+  environment: docker
+  toolchain:
+    name: docker
+
+build:
+  dockerfile: amvera/Dockerfile
+
+run:
+  containerPort: 80
+  persistenceMount: /data
