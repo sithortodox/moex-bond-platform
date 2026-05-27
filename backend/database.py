@@ -11,14 +11,6 @@ DATABASE_URL = os.environ.get(
     "postgresql://moex:moex123@localhost:5432/moex_bonds",
 )
 
-if os.environ.get("AMVERA") and not os.environ.get("DATABASE_URL"):
-    _db_host = os.environ.get("POSTGRES_HOST", "localhost")
-    _db_port = os.environ.get("POSTGRES_PORT", "5432")
-    _db_user = os.environ.get("POSTGRES_USER", "moex")
-    _db_pass = os.environ.get("POSTGRES_PASSWORD", "moex123")
-    _db_name = os.environ.get("POSTGRES_DB", "moex_bonds")
-    DATABASE_URL = f"postgresql://{_db_user}:{_db_pass}@{_db_host}:{_db_port}/{_db_name}"
-
 engine = create_engine(
     DATABASE_URL,
     pool_size=20,

@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: moex
       POSTGRES_PASSWORD: ${DB_PASSWORD:-moex123}
@@ -13,42 +14,36 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-    ports:
-      - "5432:5432"
 
   api:
     build: .
+    restart: unless-stopped
     command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
-    volumes:
-      - .:/app
     depends_on:
       db:
         condition: service_healthy
 
   app:
     build: .
+    restart: unless-stopped
     command: streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true --server.enableCORS false --server.enableXsrfProtection false --browser.gatherUsageStats false
     ports:
       - "8501:8501"
     environment:
-      DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
       API_URL: http://api:8000
-    volumes:
-      - .:/app
     depends_on:
       - api
 
   collector:
     build: .
+    restart: unless-stopped
     command: python -m backend.services.collector_runner
     environment:
       DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
-    volumes:
-      - .:/app
     depends_on:
       - api
 

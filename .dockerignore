@@ -6,4 +6,4 @@ __pycache__/
 venv/
 data/
 moex-env/
-start.sh
+amvera/

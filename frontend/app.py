@@ -5,7 +5,7 @@ import plotly.graph_objects as go
 import requests
 from io import BytesIO
 
-API_URL = os.environ.get("API_URL", "http://127.0.0.1:8000" if os.environ.get("AMVERA") else "http://127.0.0.1:8001")
+API_URL = os.environ.get("API_URL", "http://api:8000")
 
 st.set_page_config(page_title="MOEX Bond Screener", page_icon="📊", layout="wide")
 
