@@ -172,7 +172,7 @@ def get_aggregates(
         query = query.filter(BondAggregate.trade_date >= from_date)
     if till_date:
         query = query.filter(BondAggregate.trade_date <= till_date)
-    rows = query.order_by(BondAggregate.trade_date).limit(5000).all()
+    rows = query.order_by(BondAggregate.trade_date).limit(10000).all()
     return {
         "count": len(rows),
         "results": [

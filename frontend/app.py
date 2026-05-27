@@ -185,7 +185,7 @@ with tab_aggregates:
     st.subheader("Агрегированные итоги торгов")
     col_a1, col_a2, col_a3 = st.columns(3)
     with col_a1:
-        agg_board = st.selectbox("Борд", ["", "TQOB", "TQCB", "TQRD", "TQOD"], key="agg_board")
+        agg_board = st.selectbox("Борд", ["Все", "TQOB", "TQCB", "TQRD", "TQOD"], key="agg_board")
     with col_a2:
         agg_from = st.date_input("Дата начала", value=None, key="agg_from")
     with col_a3:
@@ -193,7 +193,7 @@ with tab_aggregates:
 
     if st.button("📊 Загрузить итоги", key="btn_agg"):
         params = {}
-        if agg_board:
+        if agg_board != "Все":
             params["boardid"] = agg_board
         if agg_from:
             params["from_date"] = agg_from.isoformat()
@@ -206,7 +206,8 @@ with tab_aggregates:
             if not df.empty and "avg_yield" in df.columns:
                 fig = go.Figure()
                 fig.add_trace(go.Scatter(x=df["trade_date"], y=df["avg_yield"], name="Средняя доходность"))
-                fig.add_trace(go.Scatter(x=df["trade_date"], y=df["total_volume"], name="Объём", yaxis="y2"))
+                if "total_volume" in df.columns and df["total_volume"].notna().any():
+                    fig.add_trace(go.Scatter(x=df["trade_date"], y=df["total_volume"], name="Объём", yaxis="y2"))
                 fig.update_layout(
                     title="Агрегированные итоги",
                     yaxis=dict(title="Доходность %"),
