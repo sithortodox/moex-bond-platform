@@ -13,23 +13,44 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-
-  app:
-    build: .
     ports:
-      - "8501:8501"
-      - "8502:8502"
+      - "5432:5432"
+
+  api:
+    build: .
+    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds}
     volumes:
-      - ./data:/app/data
-      - ./streamlit_app.py:/app/streamlit_app.py
-      - ./data_collector.py:/app/data_collector.py
-      - ./.streamlit:/app/.streamlit
-      - ./file_uploader_component:/app/file_uploader_component
+      - .:/app
     depends_on:
       db:
         condition: service_healthy
+
+  app:
+    build: .
+    command: streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true --server.enableCORS false --server.enableXsrfProtection false --browser.gatherUsageStats false
+    ports:
+      - "8501:8501"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds}
+      API_URL: http://api:8000
+    volumes:
+      - .:/app
+    depends_on:
+      - api
+
+  collector:
+    build: .
+    command: python -m backend.services.collector_runner
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds}
+    volumes:
+      - .:/app
+    depends_on:
+      - api
 
 volumes:
   pgdata:

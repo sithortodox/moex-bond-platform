@@ -1,8 +1,7 @@
 .git
-.github
-README.md
-result.md
-deploy.sh
-venv
-__pycache__
+.env
 *.pyc
+__pycache__/
+*.xlsx
+venv/
+data/

@@ -1,0 +1,293 @@
+import os
+import streamlit as st
+import pandas as pd
+import plotly.graph_objects as go
+import requests
+from io import BytesIO
+
+API_URL = os.environ.get("API_URL", "http://localhost:8000")
+
+st.set_page_config(page_title="MOEX Bond Screener", page_icon="📊", layout="wide")
+
+
+def _hash(pw: str) -> str:
+    import hashlib
+    return hashlib.sha256(pw.encode()).hexdigest()
+
+
+_CREDENTIALS = {
+    "admin": "4aeacba51e89303b00e830e5ec7c83aa4af978c2526aa9c534c2f4b399dc079f",
+}
+
+
+def check_auth():
+    if "authenticated" not in st.session_state:
+        st.session_state.authenticated = False
+    if st.session_state.authenticated:
+        return True
+    st.markdown("## 🔐 Вход в MOEX Bond Screener")
+    with st.form("login_form"):
+        username = st.text_input("Логин")
+        password = st.text_input("Пароль", type="password")
+        submitted = st.form_submit_button("Войти")
+        if submitted:
+            if username in _CREDENTIALS and _hash(password) == _CREDENTIALS[username]:
+                st.session_state.authenticated = True
+                st.rerun()
+            else:
+                st.error("Неверный логин или пароль")
+    return False
+
+
+if not check_auth():
+    st.stop()
+
+
+def api_get(path, params=None):
+    try:
+        r = requests.get(f"{API_URL}{path}", params=params, timeout=30)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:
+        st.error(f"API error: {e}")
+        return None
+
+
+def api_post(path, params=None):
+    try:
+        r = requests.post(f"{API_URL}{path}", params=params, timeout=300)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:
+        st.error(f"API error: {e}")
+        return None
+
+
+st.title("📊 MOEX Bond Screener")
+
+tab_search, tab_history, tab_aggregates, tab_export, tab_manage = st.tabs([
+    "🔍 Поиск облигаций", "📈 История торгов", "📊 Агрегированные итоги", "💾 Выгрузка", "⚙️ Управление"
+])
+
+with tab_search:
+    st.subheader("Фильтры поиска")
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        q = st.text_input("Поиск (SECID/название/ISIN)", key="search_q")
+        issuer_type = st.selectbox("Тип эмитента", ["", "OFZ", "Corporate", "Municipal"], key="issuer_type")
+        currency = st.selectbox("Валюта", ["", "SUR", "USD", "EUR", "CNY"], key="currency")
+    with col2:
+        bond_type = st.text_input("Вид облигации", key="bond_type")
+        listing = st.selectbox("Листинг", [0, 1, 2, 3], format_func=lambda x: "Все" if x == 0 else str(x), key="listing")
+        rating = st.text_input("Рейтинг", key="rating")
+    with col3:
+        coupon_min = st.number_input("Купон % мин", value=None, min_value=0.0, max_value=50.0, step=0.5, key="coupon_min")
+        coupon_max = st.number_input("Купон % макс", value=None, min_value=0.0, max_value=50.0, step=0.5, key="coupon_max")
+        duration_min = st.number_input("Дюрация мин", value=None, min_value=0.0, step=10.0, key="dur_min")
+        duration_max = st.number_input("Дюрация макс", value=None, min_value=0.0, step=10.0, key="dur_max")
+    with col4:
+        yield_min = st.number_input("YTM % мин", value=None, min_value=-5.0, max_value=50.0, step=0.5, key="y_min")
+        yield_max = st.number_input("YTM % макс", value=None, min_value=-5.0, max_value=50.0, step=0.5, key="y_max")
+        mat_from = st.date_input("Погашение от", value=None, key="mat_from")
+        mat_till = st.date_input("Погашение до", value=None, key="mat_till")
+
+    if st.button("🔍 Найти", key="btn_search"):
+        params = {"limit": 200}
+        if q:
+            params["q"] = q
+        if issuer_type:
+            params["issuer_type"] = issuer_type
+        if currency:
+            params["currency"] = currency
+        if bond_type:
+            params["bond_type"] = bond_type
+        if listing and listing > 0:
+            params["listing_level"] = listing
+        if rating:
+            params["rating"] = rating
+        if coupon_min is not None:
+            params["coupon_percent_min"] = coupon_min
+        if coupon_max is not None:
+            params["coupon_percent_max"] = coupon_max
+        if yield_min is not None:
+            params["yield_min"] = yield_min
+        if yield_max is not None:
+            params["yield_max"] = yield_max
+        if duration_min is not None:
+            params["duration_min"] = duration_min
+        if duration_max is not None:
+            params["duration_max"] = duration_max
+        if mat_from:
+            params["matdate_from"] = mat_from.isoformat()
+        if mat_till:
+            params["matdate_till"] = mat_till.isoformat()
+
+        data = api_get("/api/bonds", params)
+        if data and data.get("results"):
+            df = pd.DataFrame(data["results"])
+            st.success(f"Найдено: {data['total']} облигаций")
+            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.session_state["search_results"] = data["results"]
+        else:
+            st.warning("Ничего не найдено")
+
+with tab_history:
+    st.subheader("Исторические данные по облигации")
+    secid_input = st.text_input("SECID облигации (например SU26247RMFS5)", key="hist_secid")
+    col_h1, col_h2 = st.columns(2)
+    with col_h1:
+        hist_from = st.date_input("Дата начала", value=None, key="hist_from")
+    with col_h2:
+        hist_till = st.date_input("Дата окончания", value=None, key="hist_till")
+
+    if secid_input and st.button("📈 Загрузить историю", key="btn_hist"):
+        params = {}
+        if hist_from:
+            params["from_date"] = hist_from.isoformat()
+        if hist_till:
+            params["till_date"] = hist_till.isoformat()
+        data = api_get(f"/api/history/{secid_input}", params)
+        if data and data.get("results"):
+            df = pd.DataFrame(data["results"])
+            st.dataframe(df, use_container_width=True, hide_index=True)
+
+            df_chart = df.copy()
+            if not df_chart.empty:
+                fig = go.Figure()
+                if "yield_close" in df_chart.columns and df_chart["yield_close"].notna().any():
+                    fig.add_trace(go.Scatter(
+                        x=df_chart["trade_date"], y=df_chart["yield_close"],
+                        name="Доходность %", yaxis="y",
+                    ))
+                if "close" in df_chart.columns and df_chart["close"].notna().any():
+                    fig.add_trace(go.Scatter(
+                        x=df_chart["trade_date"], y=df_chart["close"],
+                        name="Цена %", yaxis="y2",
+                    ))
+                if "volume" in df_chart.columns and df_chart["volume"].notna().any():
+                    fig.add_trace(go.Bar(
+                        x=df_chart["trade_date"], y=df_chart["volume"],
+                        name="Объём", yaxis="y3", opacity=0.3,
+                    ))
+                fig.update_layout(
+                    title=f"{secid_input}: Доходность, Цена, Объём",
+                    xaxis_title="Дата",
+                    yaxis=dict(title="Доходность %"),
+                    yaxis2=dict(title="Цена %", overlaying="y", side="right"),
+                    height=500,
+                    hovermode="x unified",
+                )
+                st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.warning("Нет данных")
+
+with tab_aggregates:
+    st.subheader("Агрегированные итоги торгов")
+    col_a1, col_a2, col_a3 = st.columns(3)
+    with col_a1:
+        agg_board = st.selectbox("Борд", ["", "TQOB", "TQCB", "TQRD", "TQOD"], key="agg_board")
+    with col_a2:
+        agg_from = st.date_input("Дата начала", value=None, key="agg_from")
+    with col_a3:
+        agg_till = st.date_input("Дата окончания", value=None, key="agg_till")
+
+    if st.button("📊 Загрузить итоги", key="btn_agg"):
+        params = {}
+        if agg_board:
+            params["boardid"] = agg_board
+        if agg_from:
+            params["from_date"] = agg_from.isoformat()
+        if agg_till:
+            params["till_date"] = agg_till.isoformat()
+        data = api_get("/api/aggregates", params)
+        if data and data.get("results"):
+            df = pd.DataFrame(data["results"])
+            st.dataframe(df, use_container_width=True, hide_index=True)
+            if not df.empty and "avg_yield" in df.columns:
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(x=df["trade_date"], y=df["avg_yield"], name="Средняя доходность"))
+                fig.add_trace(go.Scatter(x=df["trade_date"], y=df["total_volume"], name="Объём", yaxis="y2"))
+                fig.update_layout(
+                    title="Агрегированные итоги",
+                    yaxis=dict(title="Доходность %"),
+                    yaxis2=dict(title="Объём", overlaying="y", side="right"),
+                    height=400,
+                )
+                st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.warning("Нет данных")
+
+with tab_export:
+    st.subheader("Выгрузка данных")
+    col_e1, col_e2 = st.columns(2)
+    with col_e1:
+        exp_format = st.radio("Формат", ["csv", "xlsx"], key="exp_format")
+        exp_issuer = st.selectbox("Тип эмитента", ["", "OFZ", "Corporate", "Municipal"], key="exp_issuer")
+        exp_currency = st.selectbox("Валюта", ["", "SUR", "USD", "EUR", "CNY"], key="exp_currency")
+    with col_e2:
+        exp_from = st.date_input("Период от", value=None, key="exp_from")
+        exp_till = st.date_input("Период до", value=None, key="exp_till")
+        exp_bond_type = st.text_input("Вид облигации", key="exp_bond_type")
+
+    if st.button("💾 Выгрузить", key="btn_export"):
+        params = {"format": exp_format}
+        if exp_issuer:
+            params["issuer_type"] = exp_issuer
+        if exp_currency:
+            params["currency"] = exp_currency
+        if exp_bond_type:
+            params["bond_type"] = exp_bond_type
+        if exp_from:
+            params["from_date"] = exp_from.isoformat()
+        if exp_till:
+            params["till_date"] = exp_till.isoformat()
+        try:
+            r = requests.get(f"{API_URL}/api/export", params=params, timeout=60)
+            r.raise_for_status()
+            mime = "text/csv" if exp_format == "csv" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ext = "csv" if exp_format == "csv" else "xlsx"
+            st.download_button(
+                label=f"Скачать .{ext}",
+                data=r.content,
+                file_name=f"bonds_export.{ext}",
+                mime=mime,
+            )
+        except Exception as e:
+            st.error(f"Export error: {e}")
+
+with tab_manage:
+    st.subheader("⚙️ Управление данными")
+    st.markdown("---")
+
+    col_m1, col_m2 = st.columns(2)
+    with col_m1:
+        if st.button("📥 Загрузить текущий снепшот", key="btn_snapshot"):
+            with st.spinner("Сбор данных с MOEX..."):
+                result = api_post("/api/collector/snapshot")
+                if result:
+                    st.success(result.get("message", "OK"))
+
+        if st.button("📊 Вычислить агрегаты", key="btn_compute_agg"):
+            with st.spinner("Вычисление..."):
+                result = api_post("/api/collector/aggregates")
+                if result:
+                    st.success(result.get("message", "OK"))
+
+    with col_m2:
+        st.markdown("**Загрузка исторических данных**")
+        hist_board = st.selectbox("Борд", ["ALL", "TQOB", "TQCB", "TQRD", "TQOD"], key="hist_board_manage")
+        hist_from_manage = st.text_input("С даты (YYYY-MM-DD)", value="2013-03-25", key="hist_from_manage")
+        if st.button("📜 Загрузить историю", key="btn_load_hist"):
+            with st.spinner("Это может занять очень много времени..."):
+                if hist_board == "ALL":
+                    result = api_post("/api/collector/history", params={"from_date": hist_from_manage})
+                else:
+                    result = api_post("/api/collector/history", params={"board": hist_board, "from_date": hist_from_manage})
+                if result:
+                    st.success(result.get("message", "OK"))
+
+        if st.button("🔧 Обогатить описания", key="btn_enrich"):
+            with st.spinner("Обогащение..."):
+                result = api_post("/api/collector/enrich", params={"limit": 50})
+                if result:
+                    st.success(result.get("message", "OK"))

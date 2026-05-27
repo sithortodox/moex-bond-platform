@@ -1,0 +1,281 @@
+import logging
+import time
+from datetime import date, timedelta, datetime
+from sqlalchemy import text
+from backend.database import SessionLocal
+from backend.services.moex_client import (
+    get_board_history_all,
+    get_current_snapshot,
+    get_description,
+    get_bondization,
+    get_board_dates,
+    BOARDS,
+)
+from backend.models.tables import BondDescription, BondHistory, BondAggregate
+
+log = logging.getLogger("collector")
+
+HISTORY_START = "2013-03-25"
+
+
+def collect_current_snapshot():
+    log.info("Collecting current bond snapshot...")
+    bonds = get_current_snapshot()
+    log.info("Got %d bonds from MOEX", len(bonds))
+
+    db = SessionLocal()
+    try:
+        existing = {r[0] for r in db.query(BondDescription.secid).all()}
+        new_count = 0
+        updated_count = 0
+        for b in bonds:
+            secid = b.get("SECID")
+            if not secid:
+                continue
+            obj = BondDescription(
+                secid=secid,
+                isin=b.get("ISIN", ""),
+                shortname=b.get("SHORTNAME", ""),
+                secname=b.get("SECNAME", ""),
+                boardid=b.get("PRIMARY_BOARDID", ""),
+                currencyid=b.get("CURRENCYID", ""),
+                facevalue=b.get("FACEVALUE"),
+                face_unit=b.get("FACEUNIT", ""),
+                coupon_percent=b.get("COUPONPERCENT"),
+                coupon_period=b.get("COUPONLENGTH"),
+                matdate=_parse_date(b.get("MATDATE")),
+                offerdate=_parse_date(b.get("OFFERDATE")),
+                issue_size=b.get("ISSUESIZE"),
+                listing_level=b.get("LISTLEVEL"),
+                bond_type=b.get("BONDTYPE", ""),
+                bond_subtype=b.get("SECTYPE", ""),
+                is_qualified_investors=_parse_bool(b.get("ISQUALIFIEDINVESTORS")),
+                updated_at=date.today(),
+            )
+            if secid in existing:
+                db.query(BondDescription).filter_by(secid=secid).update(
+                    {c.name: getattr(obj, c.name) for c in BondDescription.__table__.columns if c.name != "id"}
+                )
+                updated_count += 1
+            else:
+                db.add(obj)
+                new_count += 1
+        db.commit()
+        log.info("Snapshot done: %d new, %d updated", new_count, updated_count)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def enrich_descriptions(secids: list[str] | None = None, limit: int = 50):
+    db = SessionLocal()
+    try:
+        q = db.query(BondDescription)
+        if secids:
+            q = q.filter(BondDescription.secid.in_(secids))
+        else:
+            q = q.filter(BondDescription.issuer_type.is_(None)).limit(limit)
+        bonds = q.all()
+        log.info("Enriching %d bond descriptions", len(bonds))
+        for b in bonds:
+            try:
+                desc = get_description(b.secid)
+                desc_map = {d.get("name"): d.get("value") for d in desc}
+                b.issuer_type = _classify_issuer(b.secid)
+                q_inv = desc_map.get("ISQUALIFIEDINVESTORS")
+                if q_inv:
+                    b.is_qualified_investors = _parse_bool(q_inv)
+                b.put_option_date = _parse_date(desc_map.get("PUTOPTIONDATE"))
+                b.call_option_date = _parse_date(desc_map.get("CALLOPTIONDATE"))
+                b.buyback_date = _parse_date(desc_map.get("BUYBACKDATE"))
+                db.commit()
+            except Exception as e:
+                log.warning("Enrich failed for %s: %s", b.secid, e)
+                db.rollback()
+    finally:
+        db.close()
+
+
+def collect_history_for_board(board: str, from_date: str | None = None, till_date: str | None = None):
+    if till_date is None:
+        till_date = date.today().isoformat()
+    if from_date is None:
+        from_date = HISTORY_START
+
+    log.info("Collecting history for board %s from %s to %s", board, from_date, till_date)
+
+    earliest, latest = get_board_dates(board)
+    if earliest:
+        from_date = max(from_date, earliest)
+    if latest:
+        till_date = min(till_date, latest)
+
+    db = SessionLocal()
+    try:
+        latest_in_db = db.execute(
+            text("SELECT MAX(trade_date) FROM bond_history WHERE boardid = :board"),
+            {"board": board},
+        ).scalar()
+        if latest_in_db:
+            effective_from = (latest_in_db + timedelta(days=1)).isoformat()
+            if effective_from > from_date:
+                from_date = effective_from
+                log.info("Resuming from %s (latest in DB: %s)", from_date, latest_in_db)
+    finally:
+        db.close()
+
+    start_date = datetime.strptime(from_date, "%Y-%m-%d").date()
+    end_date = datetime.strptime(till_date, "%Y-%m-%d").date()
+    current = start_date
+    day_count = 0
+
+    while current <= end_date:
+        ds = current.isoformat()
+        try:
+            rows = get_board_history_all(board, ds)
+        except Exception as e:
+            log.warning("Error fetching %s for %s: %s", board, ds, e)
+            current += timedelta(days=1)
+            continue
+
+        if rows:
+            _save_history_rows(board, rows)
+            day_count += 1
+            if day_count % 50 == 0:
+                log.info("Board %s: %d days processed, current date: %s", board, day_count, ds)
+
+        current += timedelta(days=1)
+
+    log.info("Board %s history done: %d days", board, day_count)
+
+
+def collect_history_all_boards(from_date: str | None = None):
+    for board in BOARDS:
+        try:
+            collect_history_for_board(board, from_date=from_date)
+        except Exception as e:
+            log.error("Board %s failed: %s", board, e)
+
+
+def collect_history_for_bond(secid: str, from_date: str, till_date: str):
+    from backend.services.moex_client import get_security_history_all
+    log.info("Collecting history for %s from %s to %s", secid, from_date, till_date)
+    rows = get_security_history_all(secid, from_date, till_date)
+    if rows:
+        _save_history_rows(None, rows)
+    log.info("Bond %s: %d history rows", secid, len(rows))
+
+
+def _save_history_rows(board: str | None, rows: list[dict]):
+    db = SessionLocal()
+    try:
+        for r in rows:
+            secid = r.get("SECID")
+            trade_date = _parse_date(r.get("TRADEDATE"))
+            if not secid or not trade_date:
+                continue
+            existing = db.query(BondHistory).filter_by(secid=secid, trade_date=trade_date).first()
+            data = {
+                "boardid": board or r.get("BOARDID", ""),
+                "trade_date": trade_date,
+                "numtrades": r.get("NUMTRADES"),
+                "value": r.get("VALUE"),
+                "volume": r.get("VOLUME"),
+                "open_price": r.get("OPEN"),
+                "low": r.get("LOW"),
+                "high": r.get("HIGH"),
+                "close": r.get("CLOSE"),
+                "legalcloseprice": r.get("LEGALCLOSEPRICE"),
+                "waprice": r.get("WAPRICE"),
+                "yield_close": r.get("YIELDCLOSE"),
+                "yield_at_wap": r.get("YIELDATWAP"),
+                "duration": r.get("DURATION"),
+                "coupon_percent": r.get("COUPONPERCENT"),
+                "coupon_value": r.get("COUPONVALUE"),
+                "accint": r.get("ACCINT"),
+                "facevalue": r.get("FACEVALUE"),
+                "face_unit": r.get("FACEUNIT", ""),
+                "currencyid": r.get("CURRENCYID", ""),
+                "matdate": _parse_date(r.get("MATDATE")),
+                "offerdate": _parse_date(r.get("OFFERDATE")),
+                "yield_to_offer": r.get("YIELDTOOFFER"),
+                "call_option_date": _parse_date(r.get("CALLOPTIONDATE")),
+                "call_option_yield": r.get("CALLOPTIONYIELD"),
+                "call_option_duration": r.get("CALLOPTIONDURATION"),
+                "put_option_date": _parse_date(r.get("PUTOPTIONDATE")),
+                "bond_type": r.get("BONDTYPE", ""),
+            }
+            if existing:
+                for k, v in data.items():
+                    setattr(existing, k, v)
+            else:
+                data["secid"] = secid
+                db.add(BondHistory(**data))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def compute_aggregates():
+    db = SessionLocal()
+    try:
+        db.execute(text("""
+            INSERT INTO bond_aggregates (trade_date, boardid, total_volume, total_value, num_bonds_traded, avg_yield, avg_duration, num_trades)
+            SELECT
+                trade_date,
+                boardid,
+                SUM(COALESCE(volume, 0)),
+                SUM(COALESCE(value, 0)),
+                COUNT(DISTINCT secid),
+                AVG(COALESCE(yield_close, 0)),
+                AVG(COALESCE(duration, 0)),
+                SUM(COALESCE(numtrades, 0))
+            FROM bond_history
+            WHERE trade_date > COALESCE((SELECT MAX(trade_date) FROM bond_aggregates), '2013-01-01')
+            GROUP BY trade_date, boardid
+            ON CONFLICT (trade_date, boardid) DO UPDATE SET
+                total_volume = EXCLUDED.total_volume,
+                total_value = EXCLUDED.total_value,
+                num_bonds_traded = EXCLUDED.num_bonds_traded,
+                avg_yield = EXCLUDED.avg_yield,
+                avg_duration = EXCLUDED.avg_duration,
+                num_trades = EXCLUDED.num_trades
+        """))
+        db.commit()
+        log.info("Aggregates computed")
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _classify_issuer(secid: str) -> str:
+    if secid.startswith("SU"):
+        return "OFZ"
+    elif secid.startswith("RU"):
+        return "Municipal"
+    else:
+        return "Corporate"
+
+
+def _parse_date(val) -> date | None:
+    if not val or val == "0000-00-00" or val == "-":
+        return None
+    try:
+        if isinstance(val, date):
+            return val
+        return datetime.strptime(str(val)[:10], "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_bool(val) -> bool | None:
+    if val is None:
+        return None
+    return str(val).lower() in ("1", "true", "yes")
