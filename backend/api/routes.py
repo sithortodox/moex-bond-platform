@@ -87,39 +87,85 @@ def search_bonds(
     if offerdate_till:
         query = query.filter(BondDescription.offerdate <= offerdate_till)
 
-    total = query.count()
-    rows = query.order_by(BondDescription.secid).offset(offset).limit(limit).all()
+    needs_hist_filter = any(v is not None for v in [yield_min, yield_max, duration_min, duration_max])
 
-    results = []
-    for r in rows:
-        latest = (
-            db.query(BondHistory)
-            .filter_by(secid=r.secid)
-            .order_by(BondHistory.trade_date.desc())
-            .first()
-        )
-        results.append({
-            "secid": r.secid,
-            "isin": r.isin,
-            "shortname": r.shortname,
-            "secname": r.secname,
-            "issuer_type": r.issuer_type,
-            "bond_type": r.bond_type,
-            "listing_level": r.listing_level,
-            "coupon_period": r.coupon_period,
-            "coupon_percent": r.coupon_percent,
-            "facevalue": r.facevalue,
-            "currency": r.currencyid,
-            "matdate": r.matdate.isoformat() if r.matdate else None,
-            "offerdate": r.offerdate.isoformat() if r.offerdate else None,
-            "rating": r.rating,
-            "is_qualified": r.is_qualified_investors,
-            "yield_close": latest.yield_close if latest else None,
-            "duration": latest.duration if latest else None,
-            "close_price": latest.close if latest else None,
-            "accint": latest.accint if latest else None,
-            "volume": latest.volume if latest else None,
-        })
+    if needs_hist_filter:
+        all_rows = query.order_by(BondDescription.secid).all()
+        filtered = []
+        for r in all_rows:
+            latest = (
+                db.query(BondHistory)
+                .filter_by(secid=r.secid)
+                .order_by(BondHistory.trade_date.desc())
+                .first()
+            )
+            y = latest.yield_close if latest else None
+            d = latest.duration if latest else None
+            if yield_min is not None and (y is None or y < yield_min):
+                continue
+            if yield_max is not None and (y is None or y > yield_max):
+                continue
+            if duration_min is not None and (d is None or d < duration_min):
+                continue
+            if duration_max is not None and (d is None or d > duration_max):
+                continue
+            filtered.append({
+                "secid": r.secid,
+                "isin": r.isin,
+                "shortname": r.shortname,
+                "secname": r.secname,
+                "issuer_type": r.issuer_type,
+                "bond_type": r.bond_type,
+                "listing_level": r.listing_level,
+                "coupon_period": r.coupon_period,
+                "coupon_percent": r.coupon_percent,
+                "facevalue": r.facevalue,
+                "currency": r.currencyid,
+                "matdate": r.matdate.isoformat() if r.matdate else None,
+                "offerdate": r.offerdate.isoformat() if r.offerdate else None,
+                "rating": r.rating,
+                "is_qualified": r.is_qualified_investors,
+                "yield_close": y,
+                "duration": d,
+                "close_price": latest.close if latest else None,
+                "accint": latest.accint if latest else None,
+                "volume": latest.volume if latest else None,
+            })
+        total = len(filtered)
+        results = filtered[offset:offset + limit]
+    else:
+        total = query.count()
+        rows = query.order_by(BondDescription.secid).offset(offset).limit(limit).all()
+        results = []
+        for r in rows:
+            latest = (
+                db.query(BondHistory)
+                .filter_by(secid=r.secid)
+                .order_by(BondHistory.trade_date.desc())
+                .first()
+            )
+            results.append({
+                "secid": r.secid,
+                "isin": r.isin,
+                "shortname": r.shortname,
+                "secname": r.secname,
+                "issuer_type": r.issuer_type,
+                "bond_type": r.bond_type,
+                "listing_level": r.listing_level,
+                "coupon_period": r.coupon_period,
+                "coupon_percent": r.coupon_percent,
+                "facevalue": r.facevalue,
+                "currency": r.currencyid,
+                "matdate": r.matdate.isoformat() if r.matdate else None,
+                "offerdate": r.offerdate.isoformat() if r.offerdate else None,
+                "rating": r.rating,
+                "is_qualified": r.is_qualified_investors,
+                "yield_close": latest.yield_close if latest else None,
+                "duration": latest.duration if latest else None,
+                "close_price": latest.close if latest else None,
+                "accint": latest.accint if latest else None,
+                "volume": latest.volume if latest else None,
+            })
 
     return {"total": total, "offset": offset, "limit": limit, "results": results}
 
@@ -328,7 +374,7 @@ def trigger_snapshot(background_tasks: BackgroundTasks):
 
 
 @router.post("/collector/history")
-def trigger_history(board: str | None = None, from_date: str | None = None, background_tasks: BackgroundTasks = None):
+def trigger_history(background_tasks: BackgroundTasks, board: str | None = None, from_date: str | None = None):
     with _collector_lock:
         if _collector_status["running"]:
             return {"status": "busy", "message": "Another task is running", "task": _collector_status["task"]}
@@ -386,7 +432,7 @@ def trigger_aggregates(background_tasks: BackgroundTasks):
 
 
 @router.post("/collector/enrich")
-def trigger_enrich(limit: int = 500, background_tasks: BackgroundTasks = None):
+def trigger_enrich(background_tasks: BackgroundTasks, limit: int = 500):
     with _collector_lock:
         if _collector_status["running"]:
             return {"status": "busy", "message": "Another task is running", "task": _collector_status["task"]}
