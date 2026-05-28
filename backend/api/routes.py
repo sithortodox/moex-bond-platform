@@ -55,6 +55,8 @@ def search_bonds(
             (BondDescription.secid.ilike(f"%{q}%"))
             | (BondDescription.shortname.ilike(f"%{q}%"))
             | (BondDescription.isin.ilike(f"%{q}%"))
+            | (BondDescription.secname.ilike(f"%{q}%"))
+            | (BondDescription.issuer_type.ilike(f"%{q}%"))
         )
     if secid:
         query = query.filter(BondDescription.secid.ilike(f"%{secid}%"))
@@ -71,7 +73,7 @@ def search_bonds(
     if is_qualified is not None:
         query = query.filter(BondDescription.is_qualified_investors == is_qualified)
     if rating:
-        query = query.filter(BondDescription.rating == rating)
+        query = query.filter(BondDescription.rating.ilike(f"{rating}%"))
     if coupon_percent_min is not None:
         query = query.filter(BondDescription.coupon_percent >= coupon_percent_min)
     if coupon_percent_max is not None:
@@ -384,7 +386,7 @@ def trigger_aggregates(background_tasks: BackgroundTasks):
 
 
 @router.post("/collector/enrich")
-def trigger_enrich(limit: int = 50, background_tasks: BackgroundTasks = None):
+def trigger_enrich(limit: int = 500, background_tasks: BackgroundTasks = None):
     with _collector_lock:
         if _collector_status["running"]:
             return {"status": "busy", "message": "Another task is running", "task": _collector_status["task"]}
@@ -396,9 +398,11 @@ def trigger_enrich(limit: int = 50, background_tasks: BackgroundTasks = None):
 
     def _run():
         try:
-            from backend.services.collector import enrich_descriptions
+            from backend.services.collector import enrich_descriptions, reclassify_issuer_types
             _collector_status["progress"] = f"enriching up to {limit} bonds"
             enrich_descriptions(limit=limit)
+            _collector_status["progress"] = "reclassifying issuer types"
+            reclassify_issuer_types()
             _collector_status["progress"] = "done"
         except Exception as e:
             _collector_status["last_error"] = str(e)
@@ -407,7 +411,7 @@ def trigger_enrich(limit: int = 50, background_tasks: BackgroundTasks = None):
             _collector_status["running"] = False
 
     background_tasks.add_task(_run)
-    return {"status": "started", "message": f"Enrichment started for {limit} bonds"}
+    return {"status": "started", "message": f"Enrichment started for {limit} bonds (includes reclassification)"}
 
 
 @router.get("/collector/status")

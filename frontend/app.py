@@ -90,7 +90,7 @@ with tab_search:
     with col2:
         bond_type = st.selectbox("Вид облигации", [""] + filter_options["bond_types"], key="bond_type")
         listing = st.selectbox("Листинг", [0, 1, 2, 3], format_func=lambda x: "Все" if x == 0 else str(x), key="listing")
-        rating = st.selectbox("Рейтинг", [""] + filter_options["ratings"], key="rating")
+        rating = st.selectbox("Рейтинг (нет данных — требует обогащения)", [""] + filter_options["ratings"], key="rating")
     with col3:
         coupon_min = st.number_input("Купон % мин", value=None, min_value=0.0, max_value=50.0, step=0.5, key="coupon_min")
         coupon_max = st.number_input("Купон % макс", value=None, min_value=0.0, max_value=50.0, step=0.5, key="coupon_max")
@@ -234,12 +234,12 @@ with tab_export:
     col_e1, col_e2 = st.columns(2)
     with col_e1:
         exp_format = st.radio("Формат", ["csv", "xlsx"], key="exp_format")
-        exp_issuer = st.selectbox("Тип эмитента", ["", "OFZ", "Corporate", "Municipal"], key="exp_issuer")
-        exp_currency = st.selectbox("Валюта", ["", "SUR", "USD", "EUR", "CNY"], key="exp_currency")
+        exp_issuer = st.selectbox("Тип эмитента", [""] + filter_options["issuer_types"], key="exp_issuer")
+        exp_currency = st.selectbox("Валюта", [""] + filter_options["currencies"], key="exp_currency")
     with col_e2:
         exp_from = st.date_input("Период от", value=None, key="exp_from")
         exp_till = st.date_input("Период до", value=None, key="exp_till")
-        exp_bond_type = st.text_input("Вид облигации", key="exp_bond_type")
+        exp_bond_type = st.selectbox("Вид облигации", [""] + filter_options["bond_types"], key="exp_bond_type")
 
     if st.button("💾 Выгрузить", key="btn_export"):
         params = {"format": exp_format}
@@ -329,7 +329,7 @@ with tab_manage:
                     st.success(result.get("message", "Запущено в фоне — проверяйте статус"))
 
         if st.button("🔧 Обогатить описания", key="btn_enrich"):
-            result = api_post("/api/collector/enrich", params={"limit": 50})
+            result = api_post("/api/collector/enrich", params={"limit": 500})
             if result:
                 if result.get("status") == "busy":
                     st.warning(result.get("message"))

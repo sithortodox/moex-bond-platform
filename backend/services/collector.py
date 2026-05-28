@@ -23,6 +23,33 @@ log = logging.getLogger("collector")
 HISTORY_START = "2013-03-25"
 
 
+def reclassify_issuer_types():
+    db = SessionLocal()
+    try:
+        bonds = db.query(BondDescription).filter(BondDescription.issuer_type == "Corporate").all()
+        log.info("Reclassifying %d Corporate bonds", len(bonds))
+        updated = 0
+        for b in bonds:
+            try:
+                desc = get_description(b.secid)
+                desc_map = {d.get("name"): d.get("value") for d in desc}
+                typename = desc_map.get("TYPENAME", "")
+                new_type = _classify_issuer_by_typename(b.secid, typename)
+                if new_type != b.issuer_type:
+                    b.issuer_type = new_type
+                    updated += 1
+                bond_type = desc_map.get("BOND_TYPE")
+                if bond_type:
+                    b.bond_type = bond_type
+                db.commit()
+            except Exception as e:
+                log.warning("Reclassify failed for %s: %s", b.secid, e)
+                db.rollback()
+        log.info("Reclassified %d bonds to Municipal", updated)
+    finally:
+        db.close()
+
+
 def collect_current_snapshot():
     log.info("Collecting current bond snapshot...")
     bonds = get_current_snapshot()
@@ -75,7 +102,7 @@ def collect_current_snapshot():
         db.close()
 
 
-def enrich_descriptions(secids: list[str] | None = None, limit: int = 50):
+def enrich_descriptions(secids: list[str] | None = None, limit: int = 500):
     db = SessionLocal()
     try:
         q = db.query(BondDescription)
@@ -89,13 +116,20 @@ def enrich_descriptions(secids: list[str] | None = None, limit: int = 50):
             try:
                 desc = get_description(b.secid)
                 desc_map = {d.get("name"): d.get("value") for d in desc}
-                b.issuer_type = _classify_issuer(b.secid)
+                typename = desc_map.get("TYPENAME", "")
+                b.issuer_type = _classify_issuer_by_typename(b.secid, typename)
                 q_inv = desc_map.get("ISQUALIFIEDINVESTORS")
                 if q_inv:
                     b.is_qualified_investors = _parse_bool(q_inv)
                 b.put_option_date = _parse_date(desc_map.get("PUTOPTIONDATE"))
                 b.call_option_date = _parse_date(desc_map.get("CALLOPTIONDATE"))
                 b.buyback_date = _parse_date(desc_map.get("BUYBACKDATE"))
+                bond_type = desc_map.get("BOND_TYPE")
+                if bond_type:
+                    b.bond_type = bond_type
+                bond_subtype = desc_map.get("BOND_SUBTYPE")
+                if bond_subtype:
+                    b.bond_subtype = bond_subtype
                 db.commit()
             except Exception as e:
                 log.warning("Enrich failed for %s: %s", b.secid, e)
@@ -270,6 +304,21 @@ def _classify_issuer(secid: str) -> str:
         return "Eurobond"
     elif secid.startswith("BY"):
         return "Belarus"
+    else:
+        return "Corporate"
+
+
+def _classify_issuer_by_typename(secid: str, typename: str | None) -> str:
+    if secid.startswith("SU"):
+        return "OFZ"
+    elif secid.startswith("XS"):
+        return "Eurobond"
+    elif secid.startswith("BY"):
+        return "Belarus"
+    elif typename and "егиональн" in typename:
+        return "Municipal"
+    elif typename and "униципальн" in typename:
+        return "Municipal"
     else:
         return "Corporate"
 
