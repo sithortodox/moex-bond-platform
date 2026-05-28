@@ -51,12 +51,19 @@ def get_board_history(board: str, date: str, start: int = 0) -> tuple[list[dict]
     params = {"date": date, "start": start}
     data = _iss_get(url, params)
     history = _parse_columns(data.get("history", {}))
-    cursor = data.get("history", {}).get("cursor", [0, 0, 100])
-    cursor_info = {
-        "index": cursor[0],
-        "total": cursor[1],
-        "pagesize": cursor[2],
-    }
+    raw_cursor = data.get("history", {}).get("cursor")
+    if raw_cursor and len(raw_cursor) >= 3:
+        cursor_info = {
+            "index": raw_cursor[0],
+            "total": raw_cursor[1],
+            "pagesize": raw_cursor[2],
+        }
+    else:
+        cursor_info = {
+            "index": start,
+            "total": -1,
+            "pagesize": 100,
+        }
     return history, cursor_info
 
 
@@ -68,9 +75,14 @@ def get_board_history_all(board: str, date: str) -> list[dict]:
         if not rows:
             break
         all_rows.extend(rows)
-        if cursor["index"] + cursor["pagesize"] >= cursor["total"]:
-            break
-        start = cursor["index"] + cursor["pagesize"]
+        if cursor["total"] >= 0:
+            if cursor["index"] + cursor["pagesize"] >= cursor["total"]:
+                break
+            start = cursor["index"] + cursor["pagesize"]
+        else:
+            if len(rows) < cursor["pagesize"]:
+                break
+            start += cursor["pagesize"]
     return all_rows
 
 
@@ -79,12 +91,19 @@ def get_security_history(secid: str, from_date: str, till_date: str, start: int 
     params = {"from": from_date, "till": till_date, "start": start}
     data = _iss_get(url, params)
     history = _parse_columns(data.get("history", {}))
-    cursor = data.get("history", {}).get("cursor", [0, 0, 100])
-    cursor_info = {
-        "index": cursor[0],
-        "total": cursor[1],
-        "pagesize": cursor[2],
-    }
+    raw_cursor = data.get("history", {}).get("cursor")
+    if raw_cursor and len(raw_cursor) >= 3:
+        cursor_info = {
+            "index": raw_cursor[0],
+            "total": raw_cursor[1],
+            "pagesize": raw_cursor[2],
+        }
+    else:
+        cursor_info = {
+            "index": start,
+            "total": -1,
+            "pagesize": 100,
+        }
     return history, cursor_info
 
 
@@ -96,9 +115,14 @@ def get_security_history_all(secid: str, from_date: str, till_date: str) -> list
         if not rows:
             break
         all_rows.extend(rows)
-        if cursor["index"] + cursor["pagesize"] >= cursor["total"]:
-            break
-        start = cursor["index"] + cursor["pagesize"]
+        if cursor["total"] >= 0:
+            if cursor["index"] + cursor["pagesize"] >= cursor["total"]:
+                break
+            start = cursor["index"] + cursor["pagesize"]
+        else:
+            if len(rows) < cursor["pagesize"]:
+                break
+            start += cursor["pagesize"]
     return all_rows
 
 

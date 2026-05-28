@@ -40,7 +40,7 @@ services:
 
   collector:
     build: .
-    restart: unless-stopped
+    restart: "no"
     command: python -m backend.services.collector_runner
     environment:
       DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
