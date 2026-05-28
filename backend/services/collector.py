@@ -26,8 +26,23 @@ HISTORY_START = "2013-03-25"
 def reclassify_issuer_types():
     db = SessionLocal()
     try:
-        bonds = db.query(BondDescription).filter(BondDescription.issuer_type == "Corporate").all()
-        log.info("Reclassifying %d Corporate bonds", len(bonds))
+        bonds = db.query(BondDescription).filter(
+            BondDescription.issuer_type == "Corporate",
+            (BondDescription.shortname.ilike("%Обл%"))
+            | (BondDescription.shortname.ilike("%обл%"))
+            | (BondDescription.shortname.ilike("%респ%"))
+            | (BondDescription.shortname.ilike("%Респ%"))
+            | (BondDescription.shortname.ilike("%Край%"))
+            | (BondDescription.shortname.ilike("%край%"))
+            | (BondDescription.shortname.ilike("%Город%"))
+            | (BondDescription.shortname.ilike("%город%"))
+            | (BondDescription.shortname.ilike("%Моск%"))
+            | (BondDescription.secname.ilike("%муниципал%"))
+            | (BondDescription.secname.ilike("%регион%"))
+            | (BondDescription.secname.ilike("%област%"))
+            | (BondDescription.secname.ilike("%республик%"))
+        ).all()
+        log.info("Reclassifying %d candidate bonds for Municipal type", len(bonds))
         updated = 0
         for b in bonds:
             try:
@@ -38,9 +53,6 @@ def reclassify_issuer_types():
                 if new_type != b.issuer_type:
                     b.issuer_type = new_type
                     updated += 1
-                bond_type = desc_map.get("BOND_TYPE")
-                if bond_type:
-                    b.bond_type = bond_type
                 db.commit()
             except Exception as e:
                 log.warning("Reclassify failed for %s: %s", b.secid, e)
@@ -87,7 +99,7 @@ def collect_current_snapshot():
             )
             if secid in existing:
                 db.query(BondDescription).filter_by(secid=secid).update(
-                    {c.name: getattr(obj, c.name) for c in BondDescription.__table__.columns if c.name != "id"}
+                    {c.name: getattr(obj, c.name) for c in BondDescription.__table__.columns if c.name not in ("id", "issuer_type", "rating")}
                 )
                 updated_count += 1
             else:
