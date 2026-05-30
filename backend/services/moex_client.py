@@ -46,6 +46,30 @@ def _parse_columns(section: dict) -> list[dict]:
     return [dict(zip(columns, row)) for row in rows]
 
 
+def _iss_get_paginated(url: str, section: str, params: Optional[dict] = None, pagesize: int = 100) -> list[dict]:
+    all_rows = []
+    start = 0
+    while True:
+        p = {**(params or {}), "start": start}
+        data = _iss_get(url, p)
+        rows = _parse_columns(data.get(section, {}))
+        if not rows:
+            break
+        all_rows.extend(rows)
+        raw_cursor = data.get(section, {}).get("cursor")
+        if raw_cursor and len(raw_cursor) >= 3:
+            total = raw_cursor[1]
+            ps = raw_cursor[2]
+            if start + ps >= total:
+                break
+            start += ps
+        else:
+            if len(rows) < pagesize:
+                break
+            start += pagesize
+    return all_rows
+
+
 def get_board_history(board: str, date: str, start: int = 0) -> tuple[list[dict], dict]:
     url = f"{ISS_BASE}/history/engines/stock/markets/bonds/boards/{board}/securities.json"
     params = {"date": date, "start": start}
@@ -157,6 +181,36 @@ def get_securities(board_group: int = 58) -> list[dict]:
             merged = {**s, **market_by_secid[secid]}
             result.append(merged)
     return result
+
+
+def get_tqcb_securities() -> list[dict]:
+    url = f"{ISS_BASE}/engines/stock/markets/bonds/boards/TQCB/securities.json"
+    return _iss_get_paginated(url, "securities")
+
+
+def get_marketdata_yields() -> list[dict]:
+    url = f"{ISS_BASE}/engines/stock/markets/bonds/boards/TQCB/securities.json"
+    all_rows = []
+    start = 0
+    while True:
+        params = {"start": start, "iss.meta": "off"}
+        data = _iss_get(url, params)
+        yields_data = _parse_columns(data.get("marketdata_yields", {}))
+        if not yields_data:
+            break
+        all_rows.extend(yields_data)
+        raw_cursor = data.get("marketdata_yields", {}).get("cursor")
+        if raw_cursor and len(raw_cursor) >= 3:
+            total = raw_cursor[1]
+            ps = raw_cursor[2]
+            if start + ps >= total:
+                break
+            start += ps
+        else:
+            if len(yields_data) < 100:
+                break
+            start += 100
+    return all_rows
 
 
 def get_bondization(secid: str) -> dict:

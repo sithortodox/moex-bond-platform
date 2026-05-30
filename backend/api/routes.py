@@ -9,7 +9,7 @@ import csv
 import openpyxl
 
 from backend.database import get_db
-from backend.models.tables import BondDescription, BondHistory, BondAggregate
+from backend.models.tables import BondDescription, BondHistory, BondAggregate, BondAnalytics
 
 router = APIRouter(prefix="/api", tags=["bonds"])
 
@@ -21,6 +21,51 @@ _collector_status = {
     "last_error": None,
 }
 _collector_lock = threading.Lock()
+
+
+def _bond_to_dict(r: BondDescription, latest: BondHistory | None, analytics: BondAnalytics | None = None) -> dict:
+    return {
+        "secid": r.secid,
+        "isin": r.isin,
+        "shortname": r.shortname,
+        "secname": r.secname,
+        "issuer_type": r.issuer_type,
+        "bond_type": r.bond_type,
+        "bond_subtype": r.bond_subtype,
+        "listing_level": r.listing_level,
+        "coupon_period": r.coupon_period,
+        "coupon_percent": r.coupon_percent,
+        "coupon_value": r.coupon_value,
+        "coupon_date": r.coupon_date.isoformat() if r.coupon_date else None,
+        "coupon_frequency": r.coupon_frequency,
+        "facevalue": r.facevalue,
+        "currency": r.currencyid,
+        "matdate": r.matdate.isoformat() if r.matdate else None,
+        "offerdate": r.offerdate.isoformat() if r.offerdate else None,
+        "rating": r.rating,
+        "rating_source": r.rating_source,
+        "is_qualified": r.is_qualified_investors,
+        "hasdefault": r.hasdefault,
+        "hastechdefault": r.hastechdefault,
+        "daystoredemption": r.daystoredemption,
+        "regnumber": r.regnumber,
+        "issuedate": r.issuedate.isoformat() if r.issuedate else None,
+        "emitter_id": r.emitter_id,
+        "lotsize": r.lotsize,
+        "nkD": r.nkd,
+        "nextcoupon": r.nextcoupon.isoformat() if r.nextcoupon else None,
+        "yield_close": latest.yield_close if latest else None,
+        "duration": latest.duration if latest else None,
+        "close_price": latest.close if latest else None,
+        "accint": latest.accint if latest else None,
+        "volume": latest.volume if latest else None,
+        "effective_yield": analytics.effective_yield if analytics else None,
+        "zspread_bp": analytics.zspread_bp if analytics else None,
+        "gspread_bp": analytics.gspread_bp if analytics else None,
+        "bei": analytics.bei if analytics else None,
+        "cbr_rate": analytics.cbr_rate if analytics else None,
+        "yield_to_offer_analytics": analytics.yield_to_offer if analytics else None,
+    }
 
 
 @router.get("/bonds")
@@ -43,6 +88,7 @@ def search_bonds(
     offerdate_till: date | None = Query(None),
     rating: str | None = Query(None),
     is_qualified: bool | None = Query(None),
+    hasdefault: bool | None = Query(None),
     q: str | None = Query(None),
     limit: int = Query(100, le=1000),
     offset: int = Query(0, ge=0),
@@ -72,6 +118,8 @@ def search_bonds(
         query = query.filter(BondDescription.currencyid == currency)
     if is_qualified is not None:
         query = query.filter(BondDescription.is_qualified_investors == is_qualified)
+    if hasdefault is not None:
+        query = query.filter(BondDescription.hasdefault == hasdefault)
     if rating:
         query = query.filter(BondDescription.rating.ilike(f"{rating}%"))
     if coupon_percent_min is not None:
@@ -109,28 +157,8 @@ def search_bonds(
                 continue
             if duration_max is not None and (d is None or d > duration_max):
                 continue
-            filtered.append({
-                "secid": r.secid,
-                "isin": r.isin,
-                "shortname": r.shortname,
-                "secname": r.secname,
-                "issuer_type": r.issuer_type,
-                "bond_type": r.bond_type,
-                "listing_level": r.listing_level,
-                "coupon_period": r.coupon_period,
-                "coupon_percent": r.coupon_percent,
-                "facevalue": r.facevalue,
-                "currency": r.currencyid,
-                "matdate": r.matdate.isoformat() if r.matdate else None,
-                "offerdate": r.offerdate.isoformat() if r.offerdate else None,
-                "rating": r.rating,
-                "is_qualified": r.is_qualified_investors,
-                "yield_close": y,
-                "duration": d,
-                "close_price": latest.close if latest else None,
-                "accint": latest.accint if latest else None,
-                "volume": latest.volume if latest else None,
-            })
+            analytics = db.query(BondAnalytics).filter_by(secid=r.secid).first()
+            filtered.append(_bond_to_dict(r, latest, analytics))
         total = len(filtered)
         results = filtered[offset:offset + limit]
     else:
@@ -144,28 +172,8 @@ def search_bonds(
                 .order_by(BondHistory.trade_date.desc())
                 .first()
             )
-            results.append({
-                "secid": r.secid,
-                "isin": r.isin,
-                "shortname": r.shortname,
-                "secname": r.secname,
-                "issuer_type": r.issuer_type,
-                "bond_type": r.bond_type,
-                "listing_level": r.listing_level,
-                "coupon_period": r.coupon_period,
-                "coupon_percent": r.coupon_percent,
-                "facevalue": r.facevalue,
-                "currency": r.currencyid,
-                "matdate": r.matdate.isoformat() if r.matdate else None,
-                "offerdate": r.offerdate.isoformat() if r.offerdate else None,
-                "rating": r.rating,
-                "is_qualified": r.is_qualified_investors,
-                "yield_close": latest.yield_close if latest else None,
-                "duration": latest.duration if latest else None,
-                "close_price": latest.close if latest else None,
-                "accint": latest.accint if latest else None,
-                "volume": latest.volume if latest else None,
-            })
+            analytics = db.query(BondAnalytics).filter_by(secid=r.secid).first()
+            results.append(_bond_to_dict(r, latest, analytics))
 
     return {"total": total, "offset": offset, "limit": limit, "results": results}
 
@@ -182,11 +190,14 @@ def get_filter_options(db: Session = Depends(get_db)):
     currencies = [r[0] for r in db.query(BondDescription.currencyid)
                   .filter(BondDescription.currencyid.isnot(None), BondDescription.currencyid != "")
                   .distinct().order_by(BondDescription.currencyid).all()]
+    ratings = [r[0] for r in db.query(BondDescription.rating)
+               .filter(BondDescription.rating.isnot(None), BondDescription.rating != "")
+               .distinct().order_by(BondDescription.rating).all()]
     return {
         "bond_types": bond_types,
         "issuer_types": issuer_types,
         "currencies": currencies,
-        "ratings": ["AAA", "AA", "A", "BBB", "BB", "B", "C", "D"],
+        "ratings": ratings if ratings else ["AAA", "AA", "A", "BBB", "BB", "B", "C", "D"],
     }
 
 
@@ -223,6 +234,29 @@ def get_bond_history(
             }
             for r in rows
         ],
+    }
+
+
+@router.get("/analytics/{secid}")
+def get_bond_analytics(secid: str, db: Session = Depends(get_db)):
+    analytics = db.query(BondAnalytics).filter_by(secid=secid).first()
+    if not analytics:
+        return {"secid": secid, "analytics": None}
+    return {
+        "secid": secid,
+        "analytics": {
+            "boardid": analytics.boardid,
+            "effective_yield": analytics.effective_yield,
+            "duration": analytics.duration,
+            "zspread_bp": analytics.zspread_bp,
+            "gspread_bp": analytics.gspread_bp,
+            "bei": analytics.bei,
+            "cbr_rate": analytics.cbr_rate,
+            "yield_to_offer": analytics.yield_to_offer,
+            "yield_last_coupon": analytics.yield_last_coupon,
+            "price": analytics.price,
+            "updated_at": analytics.updated_at.isoformat() if analytics.updated_at else None,
+        },
     }
 
 
@@ -297,6 +331,7 @@ def export_bonds(
                     "secid": b.secid, "isin": b.isin, "shortname": b.shortname,
                     "issuer_type": b.issuer_type, "bond_type": b.bond_type,
                     "currency": b.currencyid, "matdate": b.matdate,
+                    "rating": b.rating, "regnumber": b.regnumber,
                     "trade_date": h.trade_date, "close": h.close,
                     "yield_close": h.yield_close, "duration": h.duration,
                     "volume": h.volume, "coupon_percent": h.coupon_percent,
@@ -308,6 +343,7 @@ def export_bonds(
                 "secid": b.secid, "isin": b.isin, "shortname": b.shortname,
                 "issuer_type": b.issuer_type, "bond_type": b.bond_type,
                 "currency": b.currencyid, "matdate": b.matdate,
+                "rating": b.rating, "regnumber": b.regnumber,
                 "trade_date": latest.trade_date if latest else None,
                 "close": latest.close if latest else None,
                 "yield_close": latest.yield_close if latest else None,
@@ -460,6 +496,9 @@ def trigger_enrich(background_tasks: BackgroundTasks, limit: int = 500):
     return {"status": "started", "message": f"Enrichment started for {limit} bonds (includes reclassification)"}
 
 
+
+
+
 @router.get("/collector/status")
 def get_collector_status():
     from sqlalchemy import func
@@ -468,6 +507,7 @@ def get_collector_status():
     hist_dates = db.query(func.min(BondHistory.trade_date), func.max(BondHistory.trade_date)).first()
     desc_count = db.query(func.count(BondDescription.id)).scalar()
     agg_count = db.query(func.count(BondAggregate.id)).scalar()
+    analytics_count = db.query(func.count(BondAnalytics.id)).scalar()
     db.close()
     return {
         **_collector_status,
@@ -477,5 +517,6 @@ def get_collector_status():
             "history_from": hist_dates[0].isoformat() if hist_dates and hist_dates[0] else None,
             "history_till": hist_dates[1].isoformat() if hist_dates and hist_dates[1] else None,
             "aggregates_rows": agg_count,
+            "analytics_rows": analytics_count,
         },
     }

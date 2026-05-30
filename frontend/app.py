@@ -90,7 +90,7 @@ with tab_search:
     with col2:
         bond_type = st.selectbox("Вид облигации", [""] + filter_options["bond_types"], key="bond_type")
         listing = st.selectbox("Листинг", [0, 1, 2, 3], format_func=lambda x: "Все" if x == 0 else str(x), key="listing")
-        rating = st.selectbox("Рейтинг (нет данных — требует обогащения)", [""] + filter_options["ratings"], key="rating")
+        rating = st.selectbox("Рейтинг", [""] + filter_options["ratings"], key="rating")
     with col3:
         coupon_min = st.number_input("Купон % мин", value=None, min_value=0.0, max_value=50.0, step=0.5, key="coupon_min")
         coupon_max = st.number_input("Купон % макс", value=None, min_value=0.0, max_value=50.0, step=0.5, key="coupon_max")
@@ -101,6 +101,12 @@ with tab_search:
         yield_max = st.number_input("YTM % макс", value=None, min_value=-5.0, max_value=50.0, step=0.5, key="y_max")
         mat_from = st.date_input("Погашение от", value=None, key="mat_from")
         mat_till = st.date_input("Погашение до", value=None, key="mat_till")
+
+    col_extra1, col_extra2 = st.columns(2)
+    with col_extra1:
+        is_qualified = st.selectbox("Квалифицированным инвесторам", ["Все", "Да", "Нет"], key="is_qualified")
+    with col_extra2:
+        hasdefault_filter = st.selectbox("Дефолт", ["Все", "Да", "Нет"], key="hasdefault_filter")
 
     if st.button("🔍 Найти", key="btn_search"):
         params = {"limit": 200}
@@ -132,12 +138,28 @@ with tab_search:
             params["matdate_from"] = mat_from.isoformat()
         if mat_till:
             params["matdate_till"] = mat_till.isoformat()
+        if is_qualified == "Да":
+            params["is_qualified"] = True
+        elif is_qualified == "Нет":
+            params["is_qualified"] = False
+        if hasdefault_filter == "Да":
+            params["hasdefault"] = True
+        elif hasdefault_filter == "Нет":
+            params["hasdefault"] = False
 
         data = api_get("/api/bonds", params)
         if data and data.get("results"):
             df = pd.DataFrame(data["results"])
             st.success(f"Найдено: {data['total']} облигаций")
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            display_cols = [
+                "secid", "shortname", "issuer_type", "bond_type", "rating",
+                "coupon_percent", "coupon_value", "yield_close", "effective_yield",
+                "duration", "close_price", "nkD", "facevalue", "currency",
+                "matdate", "daystoredemption", "zspread_bp", "gspread_bp",
+                "is_qualified", "hasdefault",
+            ]
+            existing_cols = [c for c in display_cols if c in df.columns]
+            st.dataframe(df[existing_cols], use_container_width=True, hide_index=True)
             st.session_state["search_results"] = data["results"]
         else:
             st.warning("Ничего не найдено")
@@ -189,6 +211,17 @@ with tab_history:
                     hovermode="x unified",
                 )
                 st.plotly_chart(fig, use_container_width=True)
+
+            analytics_data = api_get(f"/api/analytics/{secid_input}")
+            if analytics_data and analytics_data.get("analytics"):
+                a = analytics_data["analytics"]
+                st.markdown("**Аналитика (текущая):**")
+                a_cols = st.columns(5)
+                a_cols[0].metric("Эфф. доходность", f"{a.get('effective_yield', '-')}" if a.get('effective_yield') else "-")
+                a_cols[1].metric("Z-spread (б.п.)", f"{a.get('zspread_bp', '-')}" if a.get('zspread_bp') else "-")
+                a_cols[2].metric("G-spread (б.п.)", f"{a.get('gspread_bp', '-')}" if a.get('gspread_bp') else "-")
+                a_cols[3].metric("BEI", f"{a.get('bei', '-')}" if a.get('bei') else "-")
+                a_cols[4].metric("Ставка ЦБ", f"{a.get('cbr_rate', '-')}" if a.get('cbr_rate') else "-")
         else:
             st.warning("Нет данных")
 
@@ -275,7 +308,6 @@ with tab_manage:
         running = status_data.get("running", False)
         task = status_data.get("task", "")
         progress = status_data.get("progress", "")
-        started = status_data.get("started_at", "")
         last_err = status_data.get("last_error")
         db_stats = status_data.get("db_stats", {})
 
@@ -292,6 +324,8 @@ with tab_manage:
         st.markdown(f"- Строк истории: **{db_stats.get('history_rows', 0):,}**")
         st.markdown(f"- Период истории: **{db_stats.get('history_from', '?')}** — **{db_stats.get('history_till', '?')}**")
         st.markdown(f"- Строк агрегатов: **{db_stats.get('aggregates_rows', 0):,}**")
+        st.markdown(f"- Строк аналитики: **{db_stats.get('analytics_rows', 0):,}**")
+        st.markdown(f"- Облигаций с рейтингом: **{db_stats.get('rated_bonds', 0)}**")
 
     st.markdown("---")
 
@@ -313,6 +347,14 @@ with tab_manage:
                 else:
                     st.success(result.get("message", "Запущено в фоне"))
 
+        if st.button("🔧 Обогатить описания (все)", key="btn_enrich_all"):
+            result = api_post("/api/collector/enrich", params={"limit": 5000})
+            if result:
+                if result.get("status") == "busy":
+                    st.warning(result.get("message"))
+                else:
+                    st.success(result.get("message", "Запущено в фоне"))
+
     with col_m2:
         st.markdown("**Загрузка исторических данных**")
         hist_board = st.selectbox("Борд", ["ALL", "TQOB", "TQCB", "TQRD", "TQOD"], key="hist_board_manage")
@@ -327,14 +369,6 @@ with tab_manage:
                     st.warning(result.get("message"))
                 else:
                     st.success(result.get("message", "Запущено в фоне — проверяйте статус"))
-
-        if st.button("🔧 Обогатить описания", key="btn_enrich"):
-            result = api_post("/api/collector/enrich", params={"limit": 500})
-            if result:
-                if result.get("status") == "busy":
-                    st.warning(result.get("message"))
-                else:
-                    st.success(result.get("message", "Запущено в фоне"))
 
     if st.button("🔄 Обновить статус"):
         st.rerun()

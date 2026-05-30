@@ -19,6 +19,9 @@ class BondDescription(Base):
     listing_level = Column(Integer)
     coupon_period = Column(Integer)
     coupon_percent = Column(Float)
+    coupon_value = Column(Float)
+    coupon_date = Column(Date)
+    coupon_frequency = Column(Integer)
     facevalue = Column(Float)
     face_unit = Column(String(8))
     currencyid = Column(String(8))
@@ -31,9 +34,19 @@ class BondDescription(Base):
     is_qualified_investors = Column(Boolean)
     issuer_type = Column(String(32))
     rating = Column(String(16))
+    rating_source = Column(String(32))
     credit_quality = Column(String(32))
     issuer_quality = Column(String(32))
     complexity = Column(String(32))
+    regnumber = Column(String(32))
+    issuedate = Column(Date)
+    emitter_id = Column(Integer)
+    hasdefault = Column(Boolean)
+    hastechdefault = Column(Boolean)
+    daystoredemption = Column(Integer)
+    lotsize = Column(Integer)
+    nkd = Column("nkd", Float)
+    nextcoupon = Column(Date)
     updated_at = Column(Date)
 
 
@@ -92,3 +105,21 @@ class BondAggregate(Base):
     __table_args__ = (
         Index("ix_bond_aggregates_date_board", "trade_date", "boardid", unique=True),
     )
+
+
+class BondAnalytics(Base):
+    __tablename__ = "bond_analytics"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    secid = Column(String(32), unique=True, nullable=False, index=True)
+    boardid = Column(String(16))
+    effective_yield = Column(Float)
+    duration = Column(Float)
+    zspread_bp = Column(Float)
+    gspread_bp = Column(Float)
+    bei = Column(Float)
+    cbr_rate = Column(Float)
+    yield_to_offer = Column(Float)
+    yield_last_coupon = Column(Float)
+    price = Column(Float)
+    updated_at = Column(Date)
