@@ -4,13 +4,11 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: moex
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-moex123}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: moex_bonds
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
-    ports:
-      - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U moex"]
       interval: 5s
@@ -23,8 +21,9 @@ services:
     command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
+    env_file: .env
     environment:
-      DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
+      DATABASE_URL: postgresql://moex:${DB_PASSWORD}@db:5432/moex_bonds
     volumes:
       - ./backend:/app/backend:ro
     depends_on:
@@ -34,11 +33,16 @@ services:
   app:
     build: .
     restart: unless-stopped
-    command: streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true --server.enableCORS false --server.enableXsrfProtection false --browser.gatherUsageStats false
+    command: streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true --server.enableXsrfProtection true --browser.gatherUsageStats false
     ports:
       - "8501:8501"
+    env_file: .env
     environment:
       API_URL: http://api:8000
+      CLOUDBEAVER_URL: http://81.90.31.242:8978
+      API_KEY: ${API_KEY}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
     volumes:
       - ./frontend:/app/frontend:ro
       - ./.streamlit:/app/.streamlit:ro
@@ -49,14 +53,17 @@ services:
     build: .
     restart: "no"
     command: python -m backend.services.collector_runner
+    env_file: .env
     environment:
-      DATABASE_URL: postgresql://moex:${DB_PASSWORD:-moex123}@db:5432/moex_bonds
+      DATABASE_URL: postgresql://moex:${DB_PASSWORD}@db:5432/moex_bonds
     depends_on:
       - api
 
   cloudbeaver:
     image: dbeaver/cloudbeaver:latest
     restart: unless-stopped
+    profiles:
+      - dev
     ports:
       - "8978:8978"
     volumes:

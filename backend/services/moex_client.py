@@ -22,11 +22,13 @@ RATE_LIMIT_DELAY = 0.3
 MAX_RETRIES = 3
 RETRY_BACKOFF = 5
 
+_session = requests.Session()
+
 
 def _iss_get(url: str, params: Optional[dict] = None) -> dict:
     for attempt in range(MAX_RETRIES):
         try:
-            resp = requests.get(url, params=params, timeout=30)
+            resp = _session.get(url, params=params, timeout=30)
             resp.raise_for_status()
             data = resp.json()
             time.sleep(RATE_LIMIT_DELAY)
@@ -213,27 +215,10 @@ def get_marketdata_yields() -> list[dict]:
     return all_rows
 
 
-def get_bondization(secid: str) -> dict:
-    url = f"{ISS_BASE}/statistics/engines/stock/markets/bonds/bondization/{secid}.json"
-    data = _iss_get(url)
-    coupons = _parse_columns(data.get("coupons", {}))
-    amortizations = _parse_columns(data.get("amortizations", {}))
-    return {"coupons": coupons, "amortizations": amortizations}
-
-
 def get_description(secid: str) -> list[dict]:
     url = f"{ISS_BASE}/securities/{secid}.json"
     data = _iss_get(url)
     return _parse_columns(data.get("description", {}))
-
-
-def get_aggregates(boardid: str = "TQCB", date: Optional[str] = None) -> list[dict]:
-    url = f"{ISS_BASE}/statistics/engines/stock/markets/bonds/aggregates.json"
-    params = {"boardid": boardid}
-    if date:
-        params["date"] = date
-    data = _iss_get(url, params)
-    return _parse_columns(data.get("aggregates", {}))
 
 
 def get_current_snapshot() -> list[dict]:

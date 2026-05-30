@@ -85,7 +85,7 @@ class BondHistory(Base):
     bond_type = Column(String(64))
 
     __table_args__ = (
-        Index("ix_bond_history_secid_date", "secid", "trade_date", unique=True),
+        Index("ix_bond_history_secid_date_board", "secid", "trade_date", "boardid", unique=True),
     )
 
 

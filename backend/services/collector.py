@@ -7,7 +7,6 @@ from backend.services.moex_client import (
     get_board_history_all,
     get_current_snapshot,
     get_description,
-    get_bondization,
     get_board_dates,
     get_tqcb_securities,
     get_marketdata_yields,
@@ -21,8 +20,8 @@ HISTORY_START = "2013-03-25"
 
 
 def _update_progress(msg: str):
-    from backend.api.routes import _collector_status
-    _collector_status["progress"] = msg
+    from backend.collector_state import collector_status
+    collector_status["progress"] = msg
 
 
 def reclassify_issuer_types():
@@ -55,10 +54,9 @@ def reclassify_issuer_types():
                 if new_type != b.issuer_type:
                     b.issuer_type = new_type
                     updated += 1
-                db.commit()
             except Exception as e:
                 log.warning("Reclassify failed for %s: %s", b.secid, e)
-                db.rollback()
+        db.commit()
         log.info("Reclassified %d bonds to Municipal", updated)
     finally:
         db.close()
@@ -325,6 +323,8 @@ def collect_history_for_board(board: str, from_date: str | None = None, till_dat
             day_count += 1
             if day_count % 50 == 0:
                 log.info("Board %s: %d days processed, current date: %s", board, day_count, ds)
+        else:
+            log.debug("Board %s: no data for %s (non-trading day)", board, ds)
 
         current += timedelta(days=1)
 
@@ -340,26 +340,38 @@ def collect_history_all_boards(from_date: str | None = None):
             log.error("Board %s failed: %s", board, e)
 
 
-def collect_history_for_bond(secid: str, from_date: str, till_date: str):
-    from backend.services.moex_client import get_security_history_all
-    log.info("Collecting history for %s from %s to %s", secid, from_date, till_date)
-    rows = get_security_history_all(secid, from_date, till_date)
-    if rows:
-        _save_history_rows(None, rows)
-    log.info("Bond %s: %d history rows", secid, len(rows))
-
-
 def _save_history_rows(board: str | None, rows: list[dict]):
+    if not rows:
+        return
     db = SessionLocal()
     try:
+        stmt = text("""
+            INSERT INTO bond_history (secid, boardid, trade_date, numtrades, value, volume,
+                open_price, low, high, close, legalcloseprice, waprice,
+                yield_close, yield_at_wap, duration, coupon_percent, coupon_value,
+                accint, facevalue, face_unit, currencyid, matdate, offerdate,
+                yield_to_offer, call_option_date, call_option_yield,
+                call_option_duration, put_option_date, bond_type)
+            VALUES (:secid, :boardid, :trade_date, :numtrades, :value, :volume,
+                :open_price, :low, :high, :close, :legalcloseprice, :waprice,
+                :yield_close, :yield_at_wap, :duration, :coupon_percent, :coupon_value,
+                :accint, :facevalue, :face_unit, :currencyid, :matdate, :offerdate,
+                :yield_to_offer, :call_option_date, :call_option_yield,
+                :call_option_duration, :put_option_date, :bond_type)
+            ON CONFLICT (secid, trade_date, boardid) DO UPDATE SET
+                numtrades = EXCLUDED.numtrades, value = EXCLUDED.value,
+                volume = EXCLUDED.volume, close = EXCLUDED.close,
+                yield_close = EXCLUDED.yield_close, duration = EXCLUDED.duration,
+                accint = EXCLUDED.accint
+        """)
+        batch = []
         for r in rows:
             secid = r.get("SECID")
             trade_date = _parse_date(r.get("TRADEDATE"))
             if not secid or not trade_date:
                 continue
-            existing = db.query(BondHistory).filter_by(secid=secid, trade_date=trade_date).first()
-            data = {
-                "boardid": board or r.get("BOARDID", ""),
+            batch.append({
+                "secid": secid, "boardid": board or r.get("BOARDID", ""),
                 "trade_date": trade_date,
                 "numtrades": r.get("NUMTRADES"),
                 "value": r.get("VALUE"),
@@ -367,7 +379,7 @@ def _save_history_rows(board: str | None, rows: list[dict]):
                 "open_price": r.get("OPEN"),
                 "low": r.get("LOW"),
                 "high": r.get("HIGH"),
-                "close": r.get("CLOSE"),
+                "close": r.get("LEGALCLOSEPRICE") or r.get("CLOSE"),
                 "legalcloseprice": r.get("LEGALCLOSEPRICE"),
                 "waprice": r.get("WAPRICE"),
                 "yield_close": r.get("YIELDCLOSE"),
@@ -387,14 +399,10 @@ def _save_history_rows(board: str | None, rows: list[dict]):
                 "call_option_duration": r.get("CALLOPTIONDURATION"),
                 "put_option_date": _parse_date(r.get("PUTOPTIONDATE")),
                 "bond_type": r.get("BONDTYPE", ""),
-            }
-            if existing:
-                for k, v in data.items():
-                    setattr(existing, k, v)
-            else:
-                data["secid"] = secid
-                db.add(BondHistory(**data))
+            })
+        db.execute(stmt, batch)
         db.commit()
+        log.info("Saved %d history rows for board %s", len(batch), board)
     except Exception:
         db.rollback()
         raise

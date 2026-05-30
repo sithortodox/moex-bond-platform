@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS bond_history (
     call_option_duration DOUBLE PRECISION,
     put_option_date DATE,
     bond_type VARCHAR(64),
-    UNIQUE(secid, trade_date)
+    UNIQUE(secid, trade_date, boardid)
 );
 
 CREATE INDEX IF NOT EXISTS ix_bond_history_secid ON bond_history(secid);

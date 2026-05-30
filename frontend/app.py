@@ -6,18 +6,14 @@ import requests
 from io import BytesIO
 
 API_URL = os.environ.get("API_URL", "http://api:8000")
+API_KEY = os.environ.get("API_KEY")
+CLOUDBEAVER_URL = os.environ.get("CLOUDBEAVER_URL", "")
 
 st.set_page_config(page_title="MOEX Bond Screener", page_icon="📊", layout="wide")
 
 
-def _hash(pw: str) -> str:
-    import hashlib
-    return hashlib.sha256(pw.encode()).hexdigest()
-
-
-_CREDENTIALS = {
-    "admin": "4aeacba51e89303b00e830e5ec7c83aa4af978c2526aa9c534c2f4b399dc079f",
-}
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
 
 
 def check_auth():
@@ -31,7 +27,11 @@ def check_auth():
         password = st.text_input("Пароль", type="password")
         submitted = st.form_submit_button("Войти")
         if submitted:
-            if username in _CREDENTIALS and _hash(password) == _CREDENTIALS[username]:
+            if not ADMIN_PASSWORD_HASH:
+                st.error("Authentication not configured (ADMIN_PASSWORD_HASH not set)")
+                return False
+            import bcrypt
+            if username == ADMIN_USERNAME and bcrypt.checkpw(password.encode(), ADMIN_PASSWORD_HASH.encode()):
                 st.session_state.authenticated = True
                 st.rerun()
             else:
@@ -43,9 +43,16 @@ if not check_auth():
     st.stop()
 
 
+def _api_headers():
+    headers = {}
+    if API_KEY:
+        headers["X-API-Key"] = API_KEY
+    return headers
+
+
 def api_get(path, params=None):
     try:
-        r = requests.get(f"{API_URL}{path}", params=params, timeout=30)
+        r = requests.get(f"{API_URL}{path}", params=params, timeout=30, headers=_api_headers())
         r.raise_for_status()
         return r.json()
     except Exception as e:
@@ -66,7 +73,7 @@ filter_options = fetch_filter_options()
 
 def api_post(path, params=None):
     try:
-        r = requests.post(f"{API_URL}{path}", params=params, timeout=300)
+        r = requests.post(f"{API_URL}{path}", params=params, timeout=300, headers=_api_headers())
         r.raise_for_status()
         return r.json()
     except Exception as e:
@@ -76,8 +83,8 @@ def api_post(path, params=None):
 
 st.title("📊 MOEX Bond Screener")
 
-tab_search, tab_history, tab_aggregates, tab_export, tab_manage = st.tabs([
-    "🔍 Поиск облигаций", "📈 История торгов", "📊 Агрегированные итоги", "💾 Выгрузка", "⚙️ Управление"
+tab_search, tab_history, tab_aggregates, tab_export, tab_manage, tab_db = st.tabs([
+    "🔍 Поиск облигаций", "📈 История торгов", "📊 Агрегированные итоги", "💾 Выгрузка", "⚙️ Управление", "🗄️ База данных"
 ])
 
 with tab_search:
@@ -287,7 +294,7 @@ with tab_export:
         if exp_till:
             params["till_date"] = exp_till.isoformat()
         try:
-            r = requests.get(f"{API_URL}/api/export", params=params, timeout=60)
+            r = requests.get(f"{API_URL}/api/export", params=params, timeout=60, headers=_api_headers())
             r.raise_for_status()
             mime = "text/csv" if exp_format == "csv" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             ext = "csv" if exp_format == "csv" else "xlsx"
@@ -372,3 +379,26 @@ with tab_manage:
 
     if st.button("🔄 Обновить статус"):
         st.rerun()
+
+with tab_db:
+    st.subheader("🗄️ Просмотр базы данных")
+    cb_url = CLOUDBEAVER_URL
+
+    if not cb_url:
+        cb_url = st.text_input(
+            "URL CloudBeaver",
+            value="",
+            key="cb_url_input",
+        )
+
+    st.markdown(
+        "Веб-интерфейс базы данных (CloudBeaver). "
+        "Логин: `admin`, пароль: `Admin123`. "
+        "Подключение **MOEX Bonds DB** — без пароля."
+    )
+
+    if cb_url:
+        st.markdown(
+            f'[🔗 Открыть CloudBeaver в новом окне]({cb_url})',
+            unsafe_allow_html=True,
+        )

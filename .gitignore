@@ -5,3 +5,5 @@ venv/
 .env
 data/
 moex-env/
+test.db
+.opencode

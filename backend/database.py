@@ -6,16 +6,21 @@ from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 log = logging.getLogger("database")
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://moex:moex123@localhost:5432/moex_bonds",
-)
+DATABASE_URL = os.environ.get("DATABASE_URL")
+if not DATABASE_URL:
+    if os.environ.get("ENV") == "development":
+        DATABASE_URL = "postgresql://moex:moex123@localhost:5432/moex_bonds"
+        log.warning("DATABASE_URL not set, using development fallback")
+    else:
+        raise RuntimeError("DATABASE_URL environment variable is required")
+
+_connect_args = {"connect_timeout": 5} if not DATABASE_URL.startswith("sqlite") else {"check_same_thread": False}
 
 engine = create_engine(
     DATABASE_URL,
-    pool_size=20,
-    max_overflow=10,
-    connect_args={"connect_timeout": 5},
+    pool_size=20 if not DATABASE_URL.startswith("sqlite") else 5,
+    max_overflow=10 if not DATABASE_URL.startswith("sqlite") else 0,
+    connect_args=_connect_args,
 )
 SessionLocal = sessionmaker(bind=engine)
 
@@ -50,9 +55,12 @@ def init_db():
     if not wait_for_db():
         return False
     try:
-        Base.metadata.create_all(bind=engine)
-        log.info("Database tables created/verified")
+        if os.environ.get("ENV") in ("development", "test") or DATABASE_URL.startswith("sqlite"):
+            Base.metadata.create_all(bind=engine)
+            log.info("Database tables created/verified")
+        else:
+            log.info("Database initialized (use Alembic for migrations in production)")
         return True
     except Exception as e:
-        log.error("Failed to create tables: %s", e)
+        log.error("Failed to initialize database: %s", e)
         return False
