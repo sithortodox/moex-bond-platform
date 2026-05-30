@@ -39,7 +39,7 @@ services:
     env_file: .env
     environment:
       API_URL: http://api:8000
-      CLOUDBEAVER_URL: http://81.90.31.242:8978
+      CLOUDBEAVER_URL: ${CLOUDBEAVER_URL:-http://localhost:8978}
       API_KEY: ${API_KEY}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
@@ -62,8 +62,6 @@ services:
   cloudbeaver:
     image: dbeaver/cloudbeaver:latest
     restart: unless-stopped
-    profiles:
-      - dev
     ports:
       - "8978:8978"
     volumes:

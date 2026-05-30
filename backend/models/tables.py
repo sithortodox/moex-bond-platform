@@ -111,7 +111,7 @@ class BondAnalytics(Base):
     __tablename__ = "bond_analytics"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    secid = Column(String(32), unique=True, nullable=False, index=True)
+    secid = Column(String(32), unique=True, nullable=False)
     boardid = Column(String(16))
     effective_yield = Column(Float)
     duration = Column(Float)
